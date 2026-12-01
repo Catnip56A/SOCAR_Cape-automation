@@ -1,35 +1,39 @@
-# Handoff — 2026-11-26 (1.0.27, parts 1-3)
+# Handoff — 2026-12-01 (1.0.28, purchase orders in the CTR Tracker)
 
 ## Goal
-1.0.27, Word proposal (the Word document made by the CTR Generator; formerly "PDMS"): empty sections, the rename, and per-task-type templates. VERSION is 1.0.27.
+CTR Tracker, 1.0.28: purchase orders (closed PO status, four PO types, Standard pricebook check), bulk delete, MR lookup. VERSION is 1.0.28.
 
 ## Done
-- Part 1 (commit 401a7da): a category with no lines (manpower, equipment, consumables, third party) is left out of the Word proposal with caption, table and summary row. Verified: tests for short and long templates, and a generated short proposal read back.
-- Part 2 (0a46a49): "PDMS" renamed to "Word proposal" in UI, docs, modules, identifiers, stored names (`word_proposal/` QSettings keys, `word_proposal_notes.json`, the `"word_proposal"` block of template_config.json) and template files. No migration, by decision. A grep finds no "pdms" left except old CHANGELOG entries, handoff history and the task log.
-- Part 3 (e5f1cd6, pushed): one **Word Proposal folder** (templates found by name `Word_Proposal_Template_<short|long>[_<Task type>].docx`), mandatory task-type drop-down, a Templates… window to map any file by hand (a mapping wins over the name). Four tagged long templates (Industrial Cleaning, Insulation, Rigging and Lifting, Rope Access) next to the Scaffolding one; four optional notes added (22 in all). New: `word_proposal_templates.py`, `word_proposal_templates_view.py`; `tests/test_word_proposal_kind.py` rewritten.
-- Verified: full suite 469 passed (468 plus one test fixed and re-run), 0 skipped. All five long templates generate with no leftover tags; Industrial Cleaning and Insulation were also rendered to PDF and looked at.
-- Task log updated this session: MA262, MA263, MA264 added; MA124 to 80 %, MA128, MA130 and MA242 to 100 %; General Form refreshed.
+- Nine commits ("part 1" … "part 9", one feature each, docs and tests inside): closed PO → PO Status W, PD&MS, CDC, Standard + Type of PO choice, bulk delete + Type of PO open for PD&MS/CDC, PO list improvements (PO Valid to, whole note, revision, grey CTR file button, page-break fix), MR lookup, MR info button + hidden pages, Standard pricebook check.
+- Verified: about 70 offscreen PO / MR / pricebook tests pass; window-size, inspector and template-config tests pass. The user ran the Windows checklist (items 1-8: PO status, type dropdown, PD&MS/CDC, Standard + pricebook, notes, bulk delete, MR lookup, layout) and said all of it works.
+- Task log updated this session: MA265-MA274 added (1.0.28), General Form rebuilt and read back; short_summaries.json has the two new 1.0.28 lines.
 
 ## In progress / not fully done
-- Nothing is unfinished in the code. NOT verified: any of this in real Word or on Windows (see Windows checks); the Rigging and Lifting and Rope Access output was not viewed as a PDF; the cover "Reference Number / Date" lines (LibreOffice hides them under the photo).
-- The user edited the Industrial Cleaning and Rope Access templates after I built them (09:29 / 09:31); I only re-ran a fill check on all five, no visual check.
+- Not verified: the full 469+ suite was not re-run (only the PO area and a few others; a `-k tracker` run timed out). No .exe build was made (the user said "later build").
+- Pricebook check was only tried with test copies of the dummy pricebooks (the dummies carry placeholder prices 5 / 1); real pricebooks not tried.
+- PD&MS PO revision: not built; the user writes it by hand and will clarify where it goes.
+- Scanned CDC POs (`CDC PO26-3127_Signed.pdf`, `…3846…`) are still unreadable (no text layer, no OCR in the app).
 
 ## Decisions (with reasoning)
-- The four old "short … Commercial Proposal.docx" files were really long-layout documents; they were tagged as long templates.
-- Task-type texts that stood fixed in the old documents became optional, never pre-ticked notes with a hint (notes are global, not per task type). The second "All prices are in AZN …" wording of the Insulation document was not added (close to the existing AZN note).
-- Tests that need a template without note tags use `H.untagged_word_proposal_template()` (built from short_v2 in the sandbox), because the old plain short template is gone.
-- The tagging script is not in the repo (it was in the scratchpad); the templates are not in git (TEST_Files is ignored).
+- The user picks the type of PO (BP (SAP) / Standard / PD&MS / CDC) and a file of another structure is declined: no guessing, to avoid false positives.
+- Description picking is off only when a PO has no description (PD&MS, CDC); Standard keeps it.
+- An MR's own CTR = the one on the page whose sheet name contains "socar", else the first on a visible page; hidden / very hidden pages (macro template CH-/NCH-) are marked and never primary.
+- Unit names that count as the same (HR = HUR …) are an editable list in config (`pricebook_uom_aliases`); description must be 90 % alike (`pricebook_desc_min`).
+- The page-break fix is needed by the Standard reader (a part number can sit after a page break).
+- No Co-Authored-By line in commits (the user's rule). History was rewritten from 10 messy commits to 9 clean ones; backup branch `backup-1.0.28-before-reform` still exists.
+- The user dropped "app optimizations" ("no need").
 
 ## Next
-The user decides part 4, or the Windows checks below come back with findings. Commit this handoff first.
+Ask the user what comes next (build, PD&MS revision, real pricebook test, or the Word proposal Windows checks from 1.0.27).
 
 ## Open questions
-- Keep the tagging script as a repo tool, or leave it out?
-- Reform the user's own `template_config.json` in the data folder (its old `"pdms"` block is now ignored): only when the user asks.
+- Where does a PD&MS revision go (written by hand by the user)?
+- Delete the branch `backup-1.0.28-before-reform`?
+- A CDC text version of the scanned POs is still to come.
 
 ## Parked
-- MA124, MA129, MA133, MA194 stay until feature development ends; MA130 notes work (per-category notes, filters) as before.
-- Share the new task-type templates with colleagues (outside the repo).
+- MA133 (new CTR Request form, 0 %) and MA129 (contract terms and pricebooks per company, 1 %) stay until feature development ends.
+- CDC scans / OCR; a standard-PO pricebook upload per company (MA129).
 
 ## Windows checks
-Source Files: folder row, Browse…, Templates… window (map a renamed file, Cancel/OK); the task-type box lists the right types for Short and Long and Generate stops until one is chosen; generate from each of the five long templates and a short one and open them in Word (cover text, Tables A-D, notes, page breaks); labels in Source Files not clipped; the window did not grow. After the first start the template paths and notes list start empty (no migration).
+1.0.28 checklist done by the user. Still open: the Standard pricebook check with the real pricebooks; the 1.0.27 items (Word proposal template folder, Templates… window, cover text and page breaks in Word).
