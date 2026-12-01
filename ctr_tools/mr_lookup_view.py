@@ -7,13 +7,14 @@ the CTR number(s) it names and lists the tracker rows of that CTR with their pur
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QSettings, QThread, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QToolButton, QVBoxLayout,
+    QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QToolButton, QVBoxLayout,
 )
 
 from ctr_tools.mr_lookup import MRError, find_pos, read_mr_ctrs
@@ -26,6 +27,9 @@ log = logging.getLogger(__name__)
 PRIMARY = "#1976D2"
 MUTED = "#757575"
 RED = "#C62828"
+
+_HIDDEN_KEY = "ctr_tracker/mr_lookup_hidden_columns"
+
 
 _HELP_TEXT = (
     "How the MR's own CTR is found\n\n"
@@ -113,6 +117,12 @@ class MRLookupWidget(QGroupBox):
         self._help_btn.setToolTip(_HELP_TEXT)
         self._help_btn.clicked.connect(lambda: QMessageBox.information(self, "How the MR's CTR is found", _HELP_TEXT))
         bar.addWidget(self._help_btn)
+        self._cols_btn = QToolButton()
+        self._cols_btn.setText("Columns ▾")
+        self._cols_btn.setToolTip("Choose which columns of the list are shown (also: right-click a column title). "
+                                  "The choice is remembered.")
+        self._cols_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        bar.addWidget(self._cols_btn)
         self._others_check = QCheckBox("Also the other CTRs named on the pages")
         self._others_check.setToolTip("An MR often keeps pages of earlier requests (CH-… / NCH-…) that name other CTRs. "
                                       "By default only the MR's own CTR (its Socar-Cape page) is looked up.")
@@ -133,6 +143,57 @@ class MRLookupWidget(QGroupBox):
                        (_C_VALUE, 130), (_C_STATUS, 90), (_C_PAGES, 160)):
             self._tbl.setColumnWidth(col, w)
         lay.addWidget(self._tbl)
+        self._cols_menu = self._build_columns_menu()
+        self._cols_btn.setMenu(self._cols_menu)
+        header = self._tbl.horizontalHeader()
+        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        header.customContextMenuRequested.connect(lambda pos: self._cols_menu.exec(header.mapToGlobal(pos)))
+        self._apply_hidden(self._load_hidden())
+
+    # ── hide / show columns (remembered) ────────────────────────────────────
+
+    @staticmethod
+    def _settings() -> QSettings:
+        return QSettings("SOCAR", "CTRGenerator")
+
+    def _load_hidden(self) -> list[int]:
+        try:
+            return [int(i) for i in json.loads(str(self._settings().value(_HIDDEN_KEY, "[]") or "[]")) if 0 <= int(i) < len(_HEADERS)]
+        except (ValueError, TypeError):
+            return []
+
+    def _build_columns_menu(self) -> QMenu:
+        menu = QMenu(self)
+        self._col_actions = []
+        for i, name in enumerate(_HEADERS):
+            act = menu.addAction(name)
+            act.setCheckable(True)
+            act.setChecked(True)
+            act.toggled.connect(lambda checked, col=i: self._set_column(col, checked))
+            self._col_actions.append(act)
+        menu.addSeparator()
+        menu.addAction("Show all columns", lambda: self._apply_hidden([], save=True))
+        return menu
+
+    def hidden_columns(self) -> list[int]:
+        return [i for i in range(len(_HEADERS)) if self._tbl.isColumnHidden(i)]
+
+    def _set_column(self, col: int, shown: bool) -> None:
+        self._tbl.setColumnHidden(col, not shown)
+        self._save_hidden()
+
+    def _apply_hidden(self, hidden: list[int], save: bool = False) -> None:
+        for i, act in enumerate(self._col_actions):
+            act.blockSignals(True)
+            act.setChecked(i not in hidden)
+            act.blockSignals(False)
+            self._tbl.setColumnHidden(i, i in hidden)
+        if save:
+            self._save_hidden()
+
+    def _save_hidden(self) -> None:
+        self._settings().setValue(_HIDDEN_KEY, json.dumps(self.hidden_columns()))
+        log.info("MR lookup: hidden columns %s", [_HEADERS[i] for i in self.hidden_columns()] or "none")
 
     def clear(self) -> None:
         self._mr_path = ""

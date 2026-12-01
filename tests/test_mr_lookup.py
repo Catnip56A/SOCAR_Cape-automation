@@ -127,3 +127,23 @@ def test_hidden_pages_are_marked_and_never_chosen_as_the_mr_own_ctr_and_the_info
     w = MRLookupWidget(lambda: "")
     assert w._help_btn.toolTip() == _HELP_TEXT and "Socar-Cape" in _HELP_TEXT and "Also the other CTRs" in _HELP_TEXT and "macro workbook" in _HELP_TEXT and "very hidden" in _HELP_TEXT
     w.deleteLater()
+
+
+def test_columns_can_be_hidden_and_shown_and_the_choice_is_remembered():
+    from ctr_tools import mr_lookup_view as V
+    from ctr_tools.mr_lookup_view import MRLookupWidget
+    MRLookupWidget._settings().remove(V._HIDDEN_KEY)
+    w = MRLookupWidget(lambda: "")
+    assert w.hidden_columns() == [] and len(w._col_actions) == len(V._HEADERS)
+    w._col_actions[V._C_LINE].setChecked(False)                                # "Line" hidden through the Columns menu
+    w._col_actions[V._C_PAGES].setChecked(False)
+    assert w._tbl.isColumnHidden(V._C_LINE) and w._tbl.isColumnHidden(V._C_PAGES) and not w._tbl.isColumnHidden(V._C_PO)
+    assert w.hidden_columns() == [V._C_LINE, V._C_PAGES]
+    w2 = MRLookupWidget(lambda: "")                                            # a new window starts with the same choice
+    assert w2.hidden_columns() == [V._C_LINE, V._C_PAGES]
+    assert not w2._col_actions[V._C_LINE].isChecked() and w2._col_actions[V._C_PO].isChecked()
+    w2._cols_menu.actions()[-1].trigger()                                      # "Show all columns"
+    assert w2.hidden_columns() == [] and all(a.isChecked() for a in w2._col_actions)
+    assert MRLookupWidget(lambda: "").hidden_columns() == []                  # ... and that is remembered too
+    for x in (w, w2):
+        x.deleteLater()
