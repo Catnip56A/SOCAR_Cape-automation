@@ -290,14 +290,47 @@ def parse_cdc_text(text: str, path: str = "") -> POData:
     return po
 
 
-def parse_po_text(text: str, path: str = "") -> POData:
-    """The fields of a purchase order from its text (split out of read_po so tests can feed it text)."""
-    if is_pdms_text(text):
+PO_KINDS = {"bp": "BP (SAP)", "standard": "Standard", "pdms": "PD&MS", "cdc": "CDC"}
+SAP_KINDS = ("bp", "standard")      # the BP purchase-order layout: item rows with a description, pricebook, account, delivery
+
+_STANDARD_ROW = re.compile(r"^\s*[\d,]*\d\.\d{2,3}\s+[A-Za-z]{1,5}\s+[\d,]*\d\.\d{2,}\s+[\d,]*\d\.\d{2}\s*$", re.M)
+
+
+def is_standard_text(text: str) -> bool:
+    """A standard PO has item rows with a quantity, UoM, unit price and total ("168.000 HR 53.20 8,937.60"); a BP
+    PO of the other kinds has only an amount per item."""
+    return bool(_STANDARD_ROW.search(text))
+
+
+def parse_po_text(text: str, path: str = "", kind: str | None = None) -> POData:
+    """The fields of a purchase order from its text (split out of read_po so tests can feed it text).
+    `kind` is what the user says the file is ("bp", "pdms", "cdc"): the text must then have that kind's structure,
+    otherwise the file is declined (POError) — nothing is guessed. Without `kind` the kind is recognised from the text."""
+    name = Path(path).name or "The file"
+    if kind is not None:
+        if kind not in PO_KINDS:
+            raise POError(f"Unknown type of PO {kind!r}.")
+        if kind == "pdms" and not is_pdms_text(text):
+            raise POError(f"{name} does not have the structure of a PD&MS purchase order (Order No, Order Required By, "
+                          "TOTAL NET) — check the chosen PO type.")
+        if kind == "cdc" and not is_cdc_text(text):
+            raise POError(f"{name} does not have the structure of a CDC purchase order (SERVICE PURCHASE ORDER, TOTAL "
+                          "ORDER VALUE) — check the chosen PO type, or the file may be a scan without text.")
+        if kind == "standard" and (is_pdms_text(text) or is_cdc_text(text) or not is_standard_text(text)):
+            raise POError(f"{name} does not have the structure of a Standard purchase order (item rows with quantity, "
+                          "UoM, unit price) — check the chosen PO type.")
+        if kind == "bp" and is_standard_text(text) and not (is_pdms_text(text) or is_cdc_text(text)):
+            raise POError(f"{name} has item rows with quantity, UoM and unit price: it looks like a Standard PO, not a "
+                          "BP one — check the chosen PO type.")
+        if kind == "bp" and (is_pdms_text(text) or is_cdc_text(text)):
+            raise POError(f"{name} looks like a {'PD&MS' if is_pdms_text(text) else 'CDC'} purchase order, not a BP one "
+                          "— check the chosen PO type.")
+    if kind == "pdms" or (kind is None and is_pdms_text(text)):
         return parse_pdms_text(text, path)
-    if is_cdc_text(text):
+    if kind == "cdc" or (kind is None and is_cdc_text(text)):
         return parse_cdc_text(text, path)
     cfg = CFG["ctr_tracker_po"]
-    po = POData(path=str(path))
+    po = POData(path=str(path), kind=kind if kind in SAP_KINDS else "bp")
     po.closed, po.closed_text = detect_closed(text)
     lines = [ln.rstrip() for ln in text.splitlines()]
 
@@ -395,13 +428,14 @@ def parse_po_text(text: str, path: str = "") -> POData:
     return po
 
 
-def read_po(path: str | Path) -> POData:
-    """Read one purchase-order PDF. Raises POError (with a readable message) when it is not one."""
+def read_po(path: str | Path, kind: str | None = None) -> POData:
+    """Read one purchase-order PDF of the given kind (see parse_po_text). Raises POError (with a readable message)
+    when it is not one, or not of that kind."""
     path = Path(path)
     try:
         if not path.is_file():
             raise POError(f"{path.name} was not found.")
-        po = parse_po_text(_pdf_text(path), str(path))
+        po = parse_po_text(_pdf_text(path), str(path), kind)
     except POError as exc:
         log.warning("PO file refused: %s — %s", path.name, exc)
         raise

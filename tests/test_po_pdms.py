@@ -88,3 +88,68 @@ def test_a_pdms_row_is_greyed_out_and_writes_only_what_it_has():
     assert (row["po"], row["line"], row["client"], row["po_value"]) == ("PO-0000004843", "", "PD&MS", 68434.80)   # no PO line
     assert row["delivery"] == date(2026, 11, 12) and not row["account"] and not row["po_type"]
     w.deleteLater()
+
+
+def test_the_chosen_type_must_match_the_structure_otherwise_the_file_is_declined():
+    pdms, cdc = _pdms(), __import__("test_po_cdc")._cdc()
+    bp = TP._text([(1, "Cleaning CTR-26-111", "4410000001", "300.00")])
+    assert P.parse_po_text(pdms, "a.pdf", "pdms").kind == "pdms" and P.parse_po_text(cdc, "a.pdf", "cdc").kind == "cdc"
+    assert P.parse_po_text(bp, "a.pdf", "bp").kind == "bp"
+    for text, kind in ((bp, "pdms"), (bp, "cdc"), (cdc, "pdms"), (pdms, "cdc"), (pdms, "bp"), (cdc, "bp")):
+        try:
+            P.parse_po_text(text, "a.pdf", kind)
+        except P.POError as exc:
+            assert "check the chosen PO type" in str(exc), str(exc)
+        else:
+            raise AssertionError(f"a file of another kind must be declined for {kind}")
+    try:
+        P.parse_po_text(bp, "a.pdf", "nonsense")
+    except P.POError:
+        pass
+    else:
+        raise AssertionError("an unknown kind must be refused")
+    # Standard: the BP layout with quantity / UoM / unit price rows; BP and Standard decline each other's files
+    std = bp.replace("Delivery Date: 31-DEC-2026\n", "Delivery Date: 31-DEC-2026\n168.000 HR 53.20 8,937.60\n")
+    assert P.parse_po_text(std, "a.pdf", "standard").kind == "standard"
+    for text, kind, need in ((bp, "standard", "Standard purchase order"), (std, "bp", "looks like a Standard PO")):
+        try:
+            P.parse_po_text(text, "a.pdf", kind)
+        except P.POError as exc:
+            assert need in str(exc), str(exc)
+        else:
+            raise AssertionError(f"{kind} must decline the other one's file")
+    samples = {"Standard 1_.PO_4301559215.PDF": "standard", "2_.PO_4301562184.PDF": "bp"}
+    for name, kind in samples.items():
+        if (TP.SAMPLE_DIR / name).exists():
+            assert P.read_po(TP.SAMPLE_DIR / name, kind).kind == kind
+            other = "bp" if kind == "standard" else "standard"
+            try:
+                P.read_po(TP.SAMPLE_DIR / name, other)
+            except P.POError:
+                pass
+            else:
+                raise AssertionError(f"{name} must be declined as {other}")
+
+
+def test_the_window_needs_a_type_and_declines_a_file_of_another_type():
+    from ctr_tools import po_view as PV
+    work = TP._copy("po_kind_ui.xlsm")
+    f = TP.SAMPLE_DIR / "PO 004843 - P014769-G-002 - SOCAR Cape (PDMS).pdf"
+    if not f.exists():
+        raise H.Skip("the PDMS sample is not here")
+    w = TP._section(work)
+    w._kind_combo.setCurrentIndex(0)
+    seen, old = TP._patch_boxes()
+    try:
+        w.load_files([str(f)])
+        assert not w._rows and any("Choose the type" in t for _k, t in seen), seen        # no type chosen: nothing read
+        seen.clear()
+        w.load_files([str(f)], kind="cdc")
+        assert not w._rows and any("structure of a CDC" in t for _k, t in seen), seen     # wrong type: declined
+        seen.clear()
+        w._kind_combo.setCurrentIndex(w._kind_combo.findData("pdms"))
+        w.load_files([str(f)])
+    finally:
+        TP._unpatch(old)
+    assert len(w._rows) == 1 and w._rows[0].po.kind == "pdms"
+    w.deleteLater()

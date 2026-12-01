@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from ctr_tools.po import (
-    POData, POError, POItem, WordIndex, ctr_base, is_number_query, pricebook_differs, read_ctr_file_info, read_po,
+    PO_KINDS, SAP_KINDS, POData, POError, POItem, WordIndex, ctr_base, is_number_query, pricebook_differs, read_ctr_file_info, read_po,
     short_company, suggest_rows,
 )
 from ctr_tools.config import CFG
@@ -388,12 +388,25 @@ class POSectionWidget(QGroupBox):
         lay.addWidget(info)
 
         bar = QHBoxLayout()
+        self._kind_combo = QComboBox()
+        self._kind_combo.addItem("Choose type of PO…", "")
+        for key, label in PO_KINDS.items():
+            self._kind_combo.addItem(label, key)
+        self._kind_combo.setToolTip("What kind of purchase order the file(s) are. The file must have that kind's "
+                                    "structure, otherwise it is declined — nothing is guessed.")
+        saved = str(self._settings().value("ctr_tracker/po_kind", "") or "")
+        if self._kind_combo.findData(saved) > 0:
+            self._kind_combo.setCurrentIndex(self._kind_combo.findData(saved))
+        self._kind_combo.currentIndexChanged.connect(
+            lambda _=None: self._settings().setValue("ctr_tracker/po_kind", self._kind_combo.currentData() or ""))
         self._load_btn = QPushButton("Load PO file(s)…")
         self._load_btn.clicked.connect(self._choose_files)
         self._types_btn = QPushButton("Type of PO suggestions…")
         self._types_btn.clicked.connect(self._edit_types)
         self._clear_btn = QPushButton("Clear")
         self._clear_btn.clicked.connect(self.clear)
+        bar.addWidget(QLabel("Type of PO:"))
+        bar.addWidget(self._kind_combo)
         bar.addWidget(self._load_btn)
         bar.addWidget(self._types_btn)
         bar.addWidget(self._clear_btn)
@@ -527,15 +540,22 @@ class POSectionWidget(QGroupBox):
         self._write_btn.setEnabled(False)
 
     def _choose_files(self) -> None:
+        if not self._kind_combo.currentData():
+            QMessageBox.information(self, "Purchase orders", "Choose the type of PO first (BP, Standard, PD&MS or CDC).")
+            return
         paths, _ = QFileDialog.getOpenFileNames(self, "Choose purchase order file(s)", "", "Purchase orders (*.pdf *.PDF)")
         if paths:
             self.load_files(paths)
 
-    def load_files(self, paths: list[str]) -> None:
+    def load_files(self, paths: list[str], kind: str | None = None) -> None:
+        kind = kind or self._kind_combo.currentData() or None
+        if kind is None:
+            QMessageBox.information(self, "Purchase orders", "Choose the type of PO first (BP, Standard, PD&MS or CDC).")
+            return
         errors, added = [], 0
         for p in paths:
             try:
-                po = read_po(p)
+                po = read_po(p, kind)
             except POError as exc:
                 errors.append(str(exc))
                 continue
@@ -567,7 +587,7 @@ class POSectionWidget(QGroupBox):
         t.setItem(row, _C_VALUE, _ro_item(f"{_fmt_money(r.item.amount)} {r.po.currency}"))
         t.setItem(row, _C_DELIVERY, _ro_item(_fmt_date(r.item.delivery)))
         t.setItem(row, _C_ACCOUNT, _ro_item(r.item.account))
-        if r.po.kind != "bp":
+        if r.po.kind not in SAP_KINDS:
             # A PD&MS PO is one CTR: it has no description, account assignment, Type of PO or pricebook to use, so
             # those cells are greyed out and cannot be edited.
             grey = QBrush(QColor(_GREY))
@@ -590,7 +610,7 @@ class POSectionWidget(QGroupBox):
         r.type_combo.lineEdit().setPlaceholderText("e.g. LIMIT/FIX")
         r.type_combo.setToolTip("Type of PO — type it, or pick one you used before ('Type of PO suggestions…' removes "
                                 "old suggestions). Left blank, the cell is not touched.")
-        if r.po.kind != "bp":
+        if r.po.kind not in SAP_KINDS:
             r.type_combo.setEnabled(False)
             r.type_combo.setToolTip("Not used for this kind of PO (the cell is left as it is).")
         t.setCellWidget(row, _C_TYPE, r.type_combo)
@@ -626,7 +646,7 @@ class POSectionWidget(QGroupBox):
         r.file_btn.setToolTip("Optional: pick the CTR's own file to compare its pricebook number with the PO's. It is "
                               "taken automatically from a CTR loaded in the batch above.")
         r.file_btn.clicked.connect(lambda _=None, rr=r: self._choose_ctr_file(rr))
-        if r.po.kind != "bp":
+        if r.po.kind not in SAP_KINDS:
             r.file_btn.setEnabled(False)
             r.file_btn.setToolTip("Not used for this kind of PO (it has no pricebook).")
         t.setCellWidget(row, _C_FILE, r.file_btn)
@@ -915,12 +935,12 @@ class POSectionWidget(QGroupBox):
             r.picked = picked
             r.ctr_file = r.ctr_pricebook = r.ctr_file_ctr = ""
             r.file_btn.setText("CTR file…")
-            if r.po.kind != "bp":
+            if r.po.kind not in SAP_KINDS:
                 r.file_btn.setToolTip("Not used for this kind of PO (it has no pricebook).")
             else:
                 r.file_btn.setToolTip("Optional: pick the CTR's own file to compare its pricebook number with the PO's. It "
                                       "is taken automatically from a CTR loaded in the batch above.")
-        if rec is not None and not r.ctr_file and r.po.kind == "bp":
+        if rec is not None and not r.ctr_file and r.po.kind in SAP_KINDS:
             path = self._ctr_files().get(ctr_base(rec["ctr"]))
             if path:
                 self._read_pricebook(r, path)
@@ -968,7 +988,7 @@ class POSectionWidget(QGroupBox):
             row = rec["row"]
             if sum(1 for o in self._rows if self._chosen_row(o) == row) > 1:
                 warn.append(f"Another item points at row {row} too.")
-        if r.po.kind == "bp" and r.ctr_pricebook and pricebook_differs(r.item.pricebook, r.ctr_pricebook):
+        if r.po.kind in SAP_KINDS and r.ctr_pricebook and pricebook_differs(r.item.pricebook, r.ctr_pricebook):
             warn.append(f"Pricebook differs: PO {r.item.pricebook}, CTR {r.ctr_pricebook}.")
         if not r.company_edit.text().strip():
             warn.append(f"Company not in the short-name list ({r.po.company}) — type its short name.")
@@ -993,7 +1013,7 @@ class POSectionWidget(QGroupBox):
         return self._pricebook_reminders(r, rec) + out
 
     def _pricebook_reminders(self, r: _PORow, rec: dict) -> list[str]:
-        if r.po.kind != "bp":
+        if r.po.kind not in SAP_KINDS:
             return []                                  # no pricebook on this kind of PO
         if not r.ctr_file:
             return ["Pricebook not checked — pick the CTR file (CTR file…) and check it before writing."]
@@ -1018,19 +1038,19 @@ class POSectionWidget(QGroupBox):
 
     def _fields_of(self, r: _PORow) -> dict:
         f = {"po_number": r.po.po_number}
-        if r.po.kind == "bp":                              # PD&MS and CDC orders have no PO line (one PO = one CTR)
+        if r.po.kind in SAP_KINDS:                              # PD&MS and CDC orders have no PO line (one PO = one CTR)
             f["po_line"] = r.item.number
         company = r.company_edit.text().strip()
         if company:
             f["company"] = company
-        if r.item.account and r.po.kind == "bp":
+        if r.item.account and r.po.kind in SAP_KINDS:
             f["account"] = r.item.account
         if r.item.delivery is not None:
             f["delivery"] = r.item.delivery
         if r.item.amount is not None:
             f["value"] = r.item.amount
         t = r.type_combo.currentText().strip()
-        if t and r.po.kind == "bp":
+        if t and r.po.kind in SAP_KINDS:
             f["po_type"] = t
         if self._closed_value(r):
             f["po_status"] = self._closed_value(r)
