@@ -43,6 +43,7 @@ from ctr_tools.tracker import (
 )
 from ctr_tools.tracker_fast import IN_BATCH_CONFLICT_MARKER, find_older_revisions, write_entries_fast
 from ctr_tools.po import ctr_base
+from ctr_tools.mr_lookup_view import MRLookupWidget
 from ctr_tools.po_view import POSectionWidget, install_delete_key
 from ctr_tools.tasks import TASKS
 from ctr_tools.window import _file_picker_row, _group_css, _highlight_row, _make_table, _ro_item
@@ -257,6 +258,8 @@ class CTRTrackerWidget(QWidget):
             lambda: self._tracker_edit.text(), self._backup_check.isChecked, self._po_ctr_files)
         self._tracker_edit.textChanged.connect(lambda _=None: self._po_section.tracker_path_changed())
         cl.addWidget(self._po_section)
+        self._mr_lookup = MRLookupWidget(lambda: self._tracker_edit.text())
+        cl.addWidget(self._mr_lookup)
 
         cl.addStretch()
 

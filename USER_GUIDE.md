@@ -818,6 +818,10 @@ The **Purchase Orders** group at the bottom of the CTR Tracker tab writes a cust
 
 Red notes in the **Note** column: no CTR chosen (the item is skipped), the PO's currency differs from the row's, the pricebook differs, the company is not in the list, two items point at the same row (fix that before writing), the PO's items do not add up to its total. A grey note says when the CTR value differs from the PO value (normal when a CTR is split over several PO lines).
 
+### 6. MR lookup
+
+The **MR Lookup** group under *Purchase Orders* answers "which purchase orders belong to this MR?". It needs the tracker workbook picked above. **Choose MR file…** reads the CTR number the MR names — the number next to *Date of request* on its pages, the same reading the MR vs CTR Comparator uses (if no page has one, a CTR number in the file name is used) — and lists **every tracker row of that CTR**, whatever its revision or currency, with its row number, PO, PO line, company, PO value and PO status. A row with no PO yet shows "—". An MR often keeps pages of earlier requests (CH-… / NCH-…) that name other CTRs: by default only the MR's **own CTR (its Socar-Cape page)** is looked up, the others are named under the table, and **Also the other CTRs named on the pages** adds them. Nothing is written to the tracker, and *Clear* empties the list.
+
 ### In-batch conflicts (two revisions of the same CTR)
 
 If a batch contains two entries for the same CTR number + currency (e.g. a CTR and a later revision of it, submitted together), only the first can be placed correctly in one pass — the second is skipped with a matchable reason, stays in the batch, and the app automatically counts down 3 seconds and retries it in a follow-up write (cancellable). By the second round the first entry is genuinely on disk and the conflict resolves correctly. A batch with more than two revisions of the same CTR + currency may need several such rounds.
