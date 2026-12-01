@@ -21,7 +21,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, QSettings, QSortFilterProxyModel, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QKeyEvent, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QBrush, QColor, QKeyEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -67,6 +67,9 @@ def _po_key(text) -> str:
         return str(int(float(t)))
     except ValueError:
         return t.upper()
+
+
+_GREY = "#E0E0E0"          # a cell the app does not let the user change for this kind of PO
 
 
 def _fmt_money(v) -> str:
@@ -564,6 +567,13 @@ class POSectionWidget(QGroupBox):
         t.setItem(row, _C_VALUE, _ro_item(f"{_fmt_money(r.item.amount)} {r.po.currency}"))
         t.setItem(row, _C_DELIVERY, _ro_item(_fmt_date(r.item.delivery)))
         t.setItem(row, _C_ACCOUNT, _ro_item(r.item.account))
+        if r.po.kind != "bp":
+            # A PD&MS PO is one CTR: it has no description, account assignment, Type of PO or pricebook to use, so
+            # those cells are greyed out and cannot be edited.
+            grey = QBrush(QColor(_GREY))
+            for col in (_C_DESC, _C_ACCOUNT):
+                t.item(row, col).setBackground(grey)
+                t.item(row, col).setToolTip("Not used for this kind of PO.")
 
         r.company_edit = QLineEdit(short_company(r.po.company) or "")
         r.company_edit.setPlaceholderText("short name")
@@ -580,6 +590,9 @@ class POSectionWidget(QGroupBox):
         r.type_combo.lineEdit().setPlaceholderText("e.g. LIMIT/FIX")
         r.type_combo.setToolTip("Type of PO — type it, or pick one you used before ('Type of PO suggestions…' removes "
                                 "old suggestions). Left blank, the cell is not touched.")
+        if r.po.kind != "bp":
+            r.type_combo.setEnabled(False)
+            r.type_combo.setToolTip("Not used for this kind of PO (the cell is left as it is).")
         t.setCellWidget(row, _C_TYPE, r.type_combo)
 
         closed_value = CFG["ctr_tracker_po"].get("closed_value", "CLOSED")
@@ -613,6 +626,9 @@ class POSectionWidget(QGroupBox):
         r.file_btn.setToolTip("Optional: pick the CTR's own file to compare its pricebook number with the PO's. It is "
                               "taken automatically from a CTR loaded in the batch above.")
         r.file_btn.clicked.connect(lambda _=None, rr=r: self._choose_ctr_file(rr))
+        if r.po.kind != "bp":
+            r.file_btn.setEnabled(False)
+            r.file_btn.setToolTip("Not used for this kind of PO (it has no pricebook).")
         t.setCellWidget(row, _C_FILE, r.file_btn)
 
         r.note = QLabel()
@@ -899,9 +915,12 @@ class POSectionWidget(QGroupBox):
             r.picked = picked
             r.ctr_file = r.ctr_pricebook = r.ctr_file_ctr = ""
             r.file_btn.setText("CTR file…")
-            r.file_btn.setToolTip("Optional: pick the CTR's own file to compare its pricebook number with the PO's. It "
-                                  "is taken automatically from a CTR loaded in the batch above.")
-        if rec is not None and not r.ctr_file:
+            if r.po.kind != "bp":
+                r.file_btn.setToolTip("Not used for this kind of PO (it has no pricebook).")
+            else:
+                r.file_btn.setToolTip("Optional: pick the CTR's own file to compare its pricebook number with the PO's. It "
+                                      "is taken automatically from a CTR loaded in the batch above.")
+        if rec is not None and not r.ctr_file and r.po.kind == "bp":
             path = self._ctr_files().get(ctr_base(rec["ctr"]))
             if path:
                 self._read_pricebook(r, path)
@@ -949,7 +968,7 @@ class POSectionWidget(QGroupBox):
             row = rec["row"]
             if sum(1 for o in self._rows if self._chosen_row(o) == row) > 1:
                 warn.append(f"Another item points at row {row} too.")
-        if r.ctr_pricebook and pricebook_differs(r.item.pricebook, r.ctr_pricebook):
+        if r.po.kind == "bp" and r.ctr_pricebook and pricebook_differs(r.item.pricebook, r.ctr_pricebook):
             warn.append(f"Pricebook differs: PO {r.item.pricebook}, CTR {r.ctr_pricebook}.")
         if not r.company_edit.text().strip():
             warn.append(f"Company not in the short-name list ({r.po.company}) — type its short name.")
@@ -974,6 +993,8 @@ class POSectionWidget(QGroupBox):
         return self._pricebook_reminders(r, rec) + out
 
     def _pricebook_reminders(self, r: _PORow, rec: dict) -> list[str]:
+        if r.po.kind != "bp":
+            return []                                  # no pricebook on this kind of PO
         if not r.ctr_file:
             return ["Pricebook not checked — pick the CTR file (CTR file…) and check it before writing."]
         want = ctr_base(rec["ctr"])
@@ -996,18 +1017,20 @@ class POSectionWidget(QGroupBox):
     # ── writing ─────────────────────────────────────────────────────────────
 
     def _fields_of(self, r: _PORow) -> dict:
-        f = {"po_number": r.po.po_number, "po_line": r.item.number}
+        f = {"po_number": r.po.po_number}
+        if r.po.kind == "bp":                              # PD&MS and CDC orders have no PO line (one PO = one CTR)
+            f["po_line"] = r.item.number
         company = r.company_edit.text().strip()
         if company:
             f["company"] = company
-        if r.item.account:
+        if r.item.account and r.po.kind == "bp":
             f["account"] = r.item.account
         if r.item.delivery is not None:
             f["delivery"] = r.item.delivery
         if r.item.amount is not None:
             f["value"] = r.item.amount
         t = r.type_combo.currentText().strip()
-        if t:
+        if t and r.po.kind == "bp":
             f["po_type"] = t
         if self._closed_value(r):
             f["po_status"] = self._closed_value(r)

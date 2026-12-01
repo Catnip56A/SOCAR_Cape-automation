@@ -438,6 +438,9 @@ _DEFAULTS: dict = {
         # that scores lower — or sits in a sentence with a negation — is "unsure" and the user is asked.
         "closed_phrase": "THIS PO HAS BEEN CLOSED - ALL REQUIREMENTS HAVE BEEN FULFILLED",
         "closed_match":  88,
+        # PD&MS purchase orders (one PO = one CTR; the PO number is this prefix + the printed Order No, zeros kept)
+        "pdms_po_prefix":   "PO-",
+        "pdms_currencies":  {"MANATS": "AZN", "MANAT": "AZN", "DOLLARS": "USD", "US DOLLARS": "USD", "EUROS": "EUR"},
         "label_po_number":   "Purchase Order No:",
         "label_order_date":  "Order Date:",
         "label_currency":    "Currency:",
@@ -459,6 +462,7 @@ _DEFAULTS: dict = {
         "BP EXPLORATION (CASPIAN SEA)":              "BPCS",
         "THE BAKU-TBILISI-CEYHAN PIPELINE COMPANY":  "BTC",
         "GEORGIAN PIPELINE COMPANY":                 "GPC",
+        "PD&MS ENERGY (AZERBAIJAN)":                 "PD&MS",
     },
 
     # The "Additional Information / Type of Scaffold System / TRANSPORT"

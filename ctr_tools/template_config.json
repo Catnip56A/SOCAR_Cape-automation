@@ -256,6 +256,8 @@
     "closed_value":  "CLOSED",
     "closed_phrase": "THIS PO HAS BEEN CLOSED - ALL REQUIREMENTS HAVE BEEN FULFILLED",
     "closed_match":  88,
+    "pdms_po_prefix": "PO-",
+    "pdms_currencies": {"MANATS": "AZN", "MANAT": "AZN", "DOLLARS": "USD", "US DOLLARS": "USD", "EUROS": "EUR"},
     "label_po_number":   "Purchase Order No:",
     "label_order_date":  "Order Date:",
     "label_currency":    "Currency:",
@@ -274,7 +276,8 @@
     "BP EXPLORATION (SHAH DENIZ)":               "BPSD",
     "BP EXPLORATION (CASPIAN SEA)":              "BPCS",
     "THE BAKU-TBILISI-CEYHAN PIPELINE COMPANY":  "BTC",
-    "GEORGIAN PIPELINE COMPANY":                 "GPC"
+    "GEORGIAN PIPELINE COMPANY":                 "GPC",
+    "PD&MS ENERGY (AZERBAIJAN)":                 "PD&MS"
   },
 
   "ctr_request_extras": {

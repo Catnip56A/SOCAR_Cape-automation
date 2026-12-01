@@ -61,6 +61,7 @@ class POData:
     total:       float | None = None
     items:       list[POItem] = field(default_factory=list)
     notes:       list[str] = field(default_factory=list)    # things worth a warning (a total that does not add up …)
+    kind:        str = "bp"        # "bp" (SAP purchase order of BP / AIOC …), "pdms" (PD&MS)
     closed:      str = "no"        # "yes" (the PO says it is closed), "unsure" (looks like it, ask the user) or "no"
     closed_text: str = ""          # the text of the PO that made it "yes" / "unsure" (shown to the user)
 
@@ -172,8 +173,65 @@ def _detect_closed_words(text: str) -> tuple[str, str]:
     return "no", ""
 
 
+# ── PD&MS purchase orders ────────────────────────────────────────────────────────────────────────────────
+
+def is_pdms_text(text: str) -> bool:
+    return bool(re.search(r"Order\s+No\b", text)) and "Order Required By" in text and "TOTAL NET" in text
+
+
+def _slash_date(text: str) -> date | None:
+    m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", text or "")
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))      # day / month / year
+    except ValueError:
+        return None
+
+
+def parse_pdms_text(text: str, path: str = "") -> POData:
+    """A PD&MS purchase order: one PO is one CTR, so all its lines are one item whose amount is TOTAL NET. The
+    description, the account assignment and the pricebook are not part of it. Order No -> "PO-" + the number as
+    printed (zeros kept); Order Required By -> the delivery date; "All Amounts in Manats" -> AZN."""
+    cfg = CFG["ctr_tracker_po"]
+    name = Path(path).name or "The file"
+    po = POData(path=str(path), kind="pdms")
+    po.closed, po.closed_text = detect_closed(text)
+    m = re.search(r"Order\s+No\s*:?\s*(\d+)", text)
+    if not m:
+        raise POError(f"{name} does not look like a PD&MS purchase order (no Order No found).")
+    po.po_number = f"{cfg.get('pdms_po_prefix', 'PO-')}{m.group(1)}"
+    m = re.search(r"Date\s*(\d{1,2}/\d{1,2}/\d{4})", text)
+    po.order_date = _slash_date(m.group(1)) if m else None
+    m = re.search(r"(\d{1,2}/\d{1,2}/\d{4})\s*Order\s+Required\s+By", text) or \
+        re.search(r"Order\s+Required\s+By\s*:?\s*(\d{1,2}/\d{1,2}/\d{4})", text)
+    required = _slash_date(m.group(1)) if m else None
+    cur_map = {str(k).upper(): str(v).upper() for k, v in cfg.get("pdms_currencies", {}).items()}
+    # the printed words run together ("ManatsAll Amounts inDemirchi Tower"): look for a known currency word next to it
+    keys = sorted(cur_map, key=len, reverse=True)
+    alt = "|".join(re.escape(k) for k in keys)
+    m = re.search(rf"({alt})\s*All\s+Amounts\s+in", text, re.I) or re.search(rf"All\s+Amounts\s+in\s*({alt})", text, re.I)
+    po.currency = cur_map.get(m.group(1).upper(), "") if m else ""
+    m = re.search(r"PD&MS\s+Energy\s*\([^)]*\)(?:\s*(?:LLC|Limited|Ltd))?", text)
+    po.company = m.group(0).strip() if m else ""
+    m = re.search(r"TOTAL\s+NET\s*([\d,]+\.\d{2})", text)
+    po.total = _money(m.group(1)) if m else None
+    missing = [n for n, v in (("currency", po.currency), ("company", po.company), ("TOTAL NET", po.total)) if not v and v != 0]
+    if missing:
+        raise POError(f"{name}: the PD&MS purchase order has no {', '.join(missing)} that could be read.")
+    nets = [_money(x) for x in re.findall(r"^\s*\d+\s+[\d.,]+\s+\w+\s+[\d.,]+\s+([\d.,]+)\s*$", text, re.M)]
+    if nets and abs(sum(n or 0 for n in nets) - po.total) > 0.005:
+        po.notes.append(f"the lines add up to {sum(n or 0 for n in nets):,.2f} but TOTAL NET is {po.total:,.2f}")
+    po.items.append(POItem(number=1, description="", delivery=required, amount=po.total))
+    if required is None:
+        po.notes.append("item 1 has no delivery date")
+    return po
+
+
 def parse_po_text(text: str, path: str = "") -> POData:
     """The fields of a purchase order from its text (split out of read_po so tests can feed it text)."""
+    if is_pdms_text(text):
+        return parse_pdms_text(text, path)
     cfg = CFG["ctr_tracker_po"]
     po = POData(path=str(path))
     po.closed, po.closed_text = detect_closed(text)
