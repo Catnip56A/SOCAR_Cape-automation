@@ -380,7 +380,7 @@ The **CTR Generator** tab produces the two standard CTR spreadsheets (AZN and US
 1. Reads the requested manpower, equipment, and consumables from the **Combined DB** file's CTR Request sheet.
 2. Looks up each requested item to find the correct rate: manpower in the **AZN Pricebook**, equipment in the **USD Pricebook** (the Combined DB's equipment-names sheet translates a request stock code into the pricebook description), and consumables in the **SAGE Export**.
 3. Lets you review, correct, and approve every match on screen before writing any output.
-4. Writes filled copies of the **AZN Template** and **USD Template** with all rows, totals, and header fields populated — and exports each to PDF via LibreOffice. Or, with **Word proposal** ticked (see Generate), a short or long Word proposal in Word instead.
+4. Writes filled copies of the **AZN Template** and **USD Template** with all rows, totals, and header fields populated — and exports each to PDF via LibreOffice. Or, with **Word proposal** ticked (see Generate), a short or long Word proposal in Word instead (its PDF is made by Word itself when Word is installed).
 
 ---
 
@@ -660,6 +660,7 @@ Click **Generate CTR Documents**. The app:
 1. Copies both template files to the output folder
 2. Writes all matched rows and totals into the copies
 3. Exports each spreadsheet to PDF via LibreOffice (requires LibreOffice to be installed; PDF step is skipped with a clear warning if LibreOffice is not found)
+4. With **Word proposal** ticked, the Word file is exported to PDF by **Word itself** when Word is installed (through PowerShell, also from WSL; the contents-page numbers are updated in the PDF, the `.docx` is not changed). If Word is not installed, shows a dialog, fails or takes longer than 150 seconds, LibreOffice makes the PDF instead. `CTR_PDF_ENGINE=libreoffice` forces LibreOffice (the tests set it, so they never start Word); LibreOffice draws the long proposal's shapes and cover differently, so judge a proposal's layout by the Word-made PDF
 
 A progress dialog is shown during generation. When complete, a message lists the four output files (AZN xlsx, USD xlsx, AZN pdf, USD pdf).
 
