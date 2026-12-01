@@ -61,6 +61,8 @@ class POData:
     total:       float | None = None
     items:       list[POItem] = field(default_factory=list)
     notes:       list[str] = field(default_factory=list)    # things worth a warning (a total that does not add up …)
+    closed:      str = "no"        # "yes" (the PO says it is closed), "unsure" (looks like it, ask the user) or "no"
+    closed_text: str = ""          # the text of the PO that made it "yes" / "unsure" (shown to the user)
 
 
 def _parse_date(text: str) -> date | None:
@@ -95,10 +97,86 @@ def _pdf_text(path: Path) -> str:
         raise POError(f"{path.name} could not be read as a PDF ({exc}).") from exc
 
 
+# ── "this PO has been closed" ────────────────────────────────────────────────────────────────────────────
+
+_NEGATIONS = {"NOT", "NO", "NEVER", "UNTIL", "ONCE", "WHEN", "IF", "BEFORE", "UNLESS", "WILL", "SHALL", "MAY", "SHOULD",
+              "CANNOT", "UNLESS", "AFTER", "UPON", "TO"}
+_PO_WORDS = ("PO", "P.O.", "PURCHASE", "ORDER")
+
+
+def _norm_words(text: str) -> list[str]:
+    return re.sub(r"[^\w.\-]+", " ", (text or "").upper()).split()
+
+
+def _source_text(text: str, key: str) -> str:
+    """The line(s) of the PO, as printed, that hold the normalised words `key` (up to three wrapped lines)."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    want = " ".join(_norm_words(key))
+    best, found = 0.0, key
+    for size in (1, 2, 3):
+        for i in range(len(lines) - size + 1):
+            chunk = " ".join(lines[i:i + size])
+            norm = " ".join(_norm_words(chunk))
+            score = fuzz.ratio(want, norm) if len(norm) <= 1.3 * len(want) else fuzz.partial_ratio(want, norm)
+            if score > best + 0.01:
+                best, found = score, chunk
+    return re.sub(r"\s+", " ", found).strip()
+
+
+def detect_closed(text: str) -> tuple[str, str]:
+    """Does the PO say it has been closed? Returns (state, text): "yes" with the line of the PO that says so, "unsure"
+    with the line holding a closed-like word near PO / purchase order (a false positive is possible), or ("no", "").
+    The text is the PO's own line, as printed."""
+    state, key = _detect_closed_words(text)
+    return state, (_source_text(text, key) if key else "")
+
+
+def _detect_closed_words(text: str) -> tuple[str, str]:
+    cfg = CFG["ctr_tracker_po"]
+    phrase = " ".join(_norm_words(cfg.get("closed_phrase", "")))
+    need = float(cfg.get("closed_match", 88))
+    words = _norm_words(text)
+    if not words or not phrase:
+        return "no", ""
+    # 1. the printed sentence itself (a typo or a changed word still scores high)
+    n = len(phrase.split())
+    best = None
+    if len(words) >= n:
+        for i in range(0, len(words) - n + 1):
+            win = " ".join(words[i:i + n])
+            sc = fuzz.ratio(phrase, win)
+            if best is None or sc > best[0]:
+                best = (sc, i)
+    # 2. any closed-like word with PO words near it
+    for i, w in enumerate(words):
+        closed_like = fuzz.ratio(w, "CLOSED") >= 80 or fuzz.ratio(w, "CLOSE") >= 80
+        if not closed_like and fuzz.ratio(w, "COMPLETED") < 85:       # "completed" is never sure, only worth a look
+            continue
+        before = words[max(0, i - 6):i]                 # the PO words come first ("THIS PO HAS BEEN CLOSED")
+        near_po = any(b in _PO_WORDS or fuzz.ratio(b, "PURCHASE") >= 85 for b in before)
+        if not near_po:
+            continue
+        if "NOT" in before[-3:]:
+            continue                          # "has NOT been closed" says the opposite
+        snippet = " ".join(words[max(0, i - 4):i + 1])
+        negated = any(b in _NEGATIONS for b in before[-4:])
+        if closed_like and best is not None and best[0] >= need and not negated and best[1] <= i < best[1] + n:
+            return "yes", " ".join(words[best[1]:best[1] + n])
+        return "unsure", snippet
+    if best is not None and best[0] >= need:
+        # the sentence matches, but no separate "closed" word was found (OCR-like splits: "CL OSED"). The key word must
+        # still be in there: "CANCELLED" or "COMPLETED" in an otherwise identical sentence is NOT a closed PO.
+        win = " ".join(words[best[1]:best[1] + n])
+        if fuzz.partial_ratio("CLOSED", win.replace(" ", "")) >= 85:
+            return "yes", win
+    return "no", ""
+
+
 def parse_po_text(text: str, path: str = "") -> POData:
     """The fields of a purchase order from its text (split out of read_po so tests can feed it text)."""
     cfg = CFG["ctr_tracker_po"]
     po = POData(path=str(path))
+    po.closed, po.closed_text = detect_closed(text)
     lines = [ln.rstrip() for ln in text.splitlines()]
 
     def after(label: str) -> str:

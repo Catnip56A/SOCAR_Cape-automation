@@ -43,10 +43,12 @@ MUTED = "#757575"
 RED = "#C62828"
 YELLOW = "#B8860B"          # the reminders (check before writing) — dark yellow so it reads on white
 
-_HEADERS = ["PO", "Item", "Company", "Description", "Value", "Delivery", "Account", "Type of PO",
+_HEADERS = ["PO", "Item", "Company", "Description", "Value", "Delivery", "Account", "Type of PO", "PO status",
             "CTR (tracker row)", "Note", "CTR file", ""]
-(_C_PO, _C_ITEM, _C_COMPANY, _C_DESC, _C_VALUE, _C_DELIVERY, _C_ACCOUNT, _C_TYPE, _C_CTR, _C_NOTE, _C_FILE,
- _C_REMOVE) = range(12)
+(_C_PO, _C_ITEM, _C_COMPANY, _C_DESC, _C_VALUE, _C_DELIVERY, _C_ACCOUNT, _C_TYPE, _C_STATUS, _C_CTR, _C_NOTE, _C_FILE,
+ _C_REMOVE) = range(13)
+_LEAVE = "(leave as is)"
+_UNCERTAIN = "⚠ Uncertain (not written)"
 _SEARCH_ROLE = Qt.ItemDataRole.UserRole + 1      # the lower-case text a typed search is matched against
 _TYPES_KEY = "ctr_tracker/po_types"
 
@@ -54,8 +56,17 @@ _TYPES_KEY = "ctr_tracker/po_types"
 _FIELDS = {
     "po_number": ("po", "PO number"), "po_line": ("line", "PO line"), "company": ("client", "Company"),
     "account": ("account", "Account assignment"), "delivery": ("delivery", "Delivery date"),
-    "value": ("po_value", "PO value"), "po_type": ("po_type", "Type of PO"),
+    "value": ("po_value", "PO value"), "po_type": ("po_type", "Type of PO"), "po_status": ("po_status", "PO status"),
 }
+
+
+def _po_key(text) -> str:
+    """A PO number as the tracker holds it (a number or text, maybe '4301418279.0') in one comparable form."""
+    t = str(text or "").strip()
+    try:
+        return str(int(float(t)))
+    except ValueError:
+        return t.upper()
 
 
 def _fmt_money(v) -> str:
@@ -159,6 +170,7 @@ class _PORow:
     item: POItem
     company_edit: QLineEdit | None = None
     type_combo: QComboBox | None = None
+    status_combo: QComboBox | None = None
     ctr_combo: QComboBox | None = None
     proxy: _WordFilter | None = None
     completer: QCompleter | None = None
@@ -270,6 +282,48 @@ class _OverwriteDialog(QDialog):
         return {i: c.isChecked() for i, c in self._checks.items()}
 
 
+class _ClosedReviewDialog(QDialog):
+    """What the app concluded about "is this PO closed?" for every PO about to be written. The user has to read it and
+    press the accept button — only then does the write go on."""
+
+    def __init__(self, parent, entries: list[dict]):
+        super().__init__(parent)
+        self.setWindowTitle("Check the PO status conclusions")
+        self.setMinimumWidth(680)
+        lay = QVBoxLayout(self)
+        note = QLabel("Before anything is written, look at what the app concluded from each PO's text, and what it will "
+                      "do to the tracker's PO Status column (W). Press Accept only when you have read them all.")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        for e in entries:
+            box = QGroupBox(f"PO {e['po']}")
+            bl = QVBoxLayout(box)
+            for text in (f"<b>Conclusion:</b> {e['conclusion']}", f"<b>Line used:</b> {e['line']}",
+                         f"<b>What it changes:</b> {e['effect']}"):
+                lab = QLabel(text)
+                lab.setWordWrap(True)
+                lab.setTextFormat(Qt.TextFormat.RichText)
+                bl.addWidget(lab)
+            il.addWidget(box)
+        il.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(inner)
+        scroll.setMinimumHeight(min(380, 110 + 110 * len(entries)))
+        lay.addWidget(scroll)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        ok = QPushButton("Accept — I have read these conclusions")
+        ok.clicked.connect(self.accept)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        lay.addLayout(row)
+
+
 class _TypesDialog(QDialog):
     """The remembered Type of PO texts: remove the ones that should not be suggested any more."""
 
@@ -317,6 +371,7 @@ class POSectionWidget(QGroupBox):
         self._rows_worker: _RowsWorker | None = None
         self._write_worker: _PoWriteWorker | None = None
         self._types = self._load_types()
+        self._accepted: dict[str, int] = {}       # PO number -> the PO status choice the user accepted after reading
 
         lay = QVBoxLayout(self)
         lay.setSpacing(6)
@@ -351,7 +406,7 @@ class POSectionWidget(QGroupBox):
         self._tbl.setFixedHeight(220)
         self._tbl.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)   # a blue row made the red notes unreadable
         for col, w in ((_C_PO, 90), (_C_ITEM, 40), (_C_COMPANY, 80), (_C_VALUE, 110), (_C_DELIVERY, 90),
-                       (_C_ACCOUNT, 110), (_C_TYPE, 120), (_C_CTR, 330), (_C_FILE, 80), (_C_NOTE, 300),
+                       (_C_ACCOUNT, 110), (_C_TYPE, 120), (_C_STATUS, 105), (_C_CTR, 330), (_C_FILE, 80), (_C_NOTE, 300),
                        (_C_REMOVE, 28)):
             self._tbl.setColumnWidth(col, w)
         lay.addWidget(self._tbl)
@@ -527,6 +582,16 @@ class POSectionWidget(QGroupBox):
                                 "old suggestions). Left blank, the cell is not touched.")
         t.setCellWidget(row, _C_TYPE, r.type_combo)
 
+        closed_value = CFG["ctr_tracker_po"].get("closed_value", "CLOSED")
+        r.status_combo = QComboBox()
+        r.status_combo.addItems([_LEAVE, closed_value, _UNCERTAIN])
+        # the PO text decides the start: said so -> CLOSED; looks like it but is not the usual sentence -> Uncertain
+        r.status_combo.setCurrentIndex({"yes": 1, "unsure": 2}.get(r.po.closed, 0))
+        r.status_combo.currentIndexChanged.connect(lambda _=None, rr=r: self._status_changed(rr))
+        r.status_combo.wheelEvent = lambda e: e.ignore()
+        self._status_tooltip(r)
+        t.setCellWidget(row, _C_STATUS, r.status_combo)
+
         r.ctr_combo = _CtrCombo(lambda rr=r: self._fill_dropdown(rr))
         r.ctr_combo.setEditable(True)
         r.ctr_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -562,6 +627,76 @@ class POSectionWidget(QGroupBox):
         t.setRowHeight(row, 46)
         self._populate(r)
         self._refresh_note(r)
+
+    def _status_tooltip(self, r: _PORow) -> None:
+        """What the app found in the PO text (the line it used) and what the choice does."""
+        line = r.po.closed_text
+        found = {
+            "yes": f"Set to CLOSED because the PO says:\n    “{line}”",
+            "unsure": f"Uncertain: the PO has this line, which looks like \"closed\" but is not the usual sentence "
+                      f"(it may be something else):\n    “{line}”\nSet CLOSED if the PO is closed; (leave as is) if not.",
+            "rejected": f"Uncertain: the PO has this line, which looks like \"closed\":\n    “{line}”",
+        }.get(r.po.closed, "No sentence saying the PO is closed was found in the PO text.")
+        r.status_combo.setToolTip(
+            found + "\n\nThe tracker's PO Status column (W): CLOSED is written on every tracker row of this PO; "
+            "(leave as is) and Uncertain write nothing. All items of a PO share the choice.")
+
+    def _status_changed(self, r: _PORow) -> None:
+        """The same PO has the same status: every item of the PO follows the box that was changed."""
+        index = r.status_combo.currentIndex()
+        for o in self._rows:
+            if o is not r and o.po.po_number == r.po.po_number and o.status_combo.currentIndex() != index:
+                o.status_combo.blockSignals(True)
+                o.status_combo.setCurrentIndex(index)
+                o.status_combo.blockSignals(False)
+        for o in self._rows:
+            if o.po.po_number == r.po.po_number:
+                self._refresh_note(o)
+
+    def _review_entry(self, r: _PORow) -> dict:
+        """What is shown for one PO in the review window."""
+        value = CFG["ctr_tracker_po"].get("closed_value", "CLOSED")
+        conclusion = {
+            "yes": "the PO says it is closed (the usual sentence)",
+            "unsure": "inconclusive — a line looks like \"closed\" but is not the usual sentence",
+            "rejected": "inconclusive — a line looks like \"closed\"",
+        }.get(r.po.closed, "no sentence saying the PO is closed was found")
+        idx = r.status_combo.currentIndex()
+        effect = {0: "nothing — PO Status is left as it is",
+                  1: f"PO Status is set to {value} on every tracker row of this PO",
+                  2: "nothing — the status is uncertain, so it is not written"}[idx]
+        return {"po": r.po.po_number, "conclusion": conclusion, "line": r.po.closed_text or "(none)", "effect": effect}
+
+    def _review_closed(self, picked: list[_PORow]) -> bool:
+        """True when the user has seen the conclusions of every PO (a PO already accepted with the same choice is not
+        shown again). Declining stops the write."""
+        seen, entries = set(), []
+        for r in picked:
+            key = r.po.po_number
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append((r, self._review_entry(r)))
+        pending = [(r, e) for r, e in entries if self._accepted.get(r.po.po_number) != r.status_combo.currentIndex()]
+        if not pending:
+            return True
+        # all the conclusions are shown, not only the new ones
+        dlg = _ClosedReviewDialog(self, [e for _r, e in entries])
+        ok = dlg.exec() == QDialog.DialogCode.Accepted
+        dlg.deleteLater()
+        for _r, e in entries:
+            log.info("PO %s: closed check — %s; line %r; %s", e["po"], e["conclusion"], e["line"], e["effect"])
+        if not ok:
+            log.info("PO write cancelled: the PO status conclusions were not accepted")
+            return False
+        for r, _e in entries:
+            self._accepted[r.po.po_number] = r.status_combo.currentIndex()
+        log.info("PO status conclusions accepted by the user for %d PO(s)", len(entries))
+        return True
+
+    def _closed_value(self, r: _PORow) -> str:
+        """The PO status to write for this item ("" = leave the cell alone)."""
+        return CFG["ctr_tracker_po"].get("closed_value", "CLOSED") if r.status_combo.currentIndex() == 1 else ""
 
     def _remove(self, r: _PORow, silent: bool = False) -> None:
         if not silent:
@@ -818,14 +953,27 @@ class POSectionWidget(QGroupBox):
             warn.append(f"Pricebook differs: PO {r.item.pricebook}, CTR {r.ctr_pricebook}.")
         if not r.company_edit.text().strip():
             warn.append(f"Company not in the short-name list ({r.po.company}) — type its short name.")
+        if r.status_combo.currentIndex() == 2:
+            warn.append(f"PO status is uncertain (the PO says “{r.po.closed_text}”) — it will NOT be changed; set CLOSED "
+                        "or (leave as is) to decide.")
         warn += [n[0].upper() + n[1:] + "." for n in r.po.notes if f"item {r.item.number}" in n or "total" in n]
         return warn, info
 
     def reminders(self, r: _PORow) -> list[str]:
         """Things to look at before writing — shown in yellow, never blocking."""
+        out = []
+        if r.status_combo.currentIndex() == 0 and r.po.closed == "no":
+            out.append("PO status: the app could not tell whether this PO is closed — if it is, set PO status to CLOSED.")
+        elif r.status_combo.currentIndex() == 1 and r.po.closed != "yes":
+            out.append("PO status CLOSED was set by hand (the PO text does not say it is closed).")
+        elif r.status_combo.currentIndex() == 0 and r.po.closed == "yes":
+            out.append("The PO says it is closed, but PO status is left as it is.")
         rec = self._record(r)
         if rec is None:
-            return []
+            return out
+        return self._pricebook_reminders(r, rec) + out
+
+    def _pricebook_reminders(self, r: _PORow, rec: dict) -> list[str]:
         if not r.ctr_file:
             return ["Pricebook not checked — pick the CTR file (CTR file…) and check it before writing."]
         want = ctr_base(rec["ctr"])
@@ -861,6 +1009,8 @@ class POSectionWidget(QGroupBox):
         t = r.type_combo.currentText().strip()
         if t:
             f["po_type"] = t
+        if self._closed_value(r):
+            f["po_status"] = self._closed_value(r)
         return f
 
     def _write(self) -> None:
@@ -883,6 +1033,8 @@ class POSectionWidget(QGroupBox):
                                 "(the red notes show which).")
             return
         if self._write_worker is not None and self._write_worker.isRunning():
+            return
+        if not self._review_closed(picked):
             return
         try:
             fresh = {rec["row"]: rec for rec in read_tracker_rows(path)}
@@ -916,6 +1068,23 @@ class POSectionWidget(QGroupBox):
                                 "_source": r, "_conflict_names": [n for n in fields if (
                                     rec.get(_FIELDS[n][0]) not in (None, "") and not _same(n, rec.get(_FIELDS[n][0]), fields[n]))]})
 
+        # The same PO has the same status: the other tracker rows of a PO that gets CLOSED get it too (status only).
+        picked_rows = set(rows_used)
+        closing = {_po_key(r.po.po_number): self._closed_value(r) for r in picked if self._closed_value(r)}
+        for row, rec in sorted(fresh.items()):
+            status = closing.get(_po_key(rec.get("po")))
+            if not status or row in picked_rows or not rec.get("po"):
+                continue
+            idx = len(assignments)
+            titles[idx] = f"PO {rec['po']} line {rec.get('line') or '?'} → {rec['ctr']} (row {row}) — same PO, status only"
+            old = rec.get("po_status")
+            if old not in (None, "") and not _same("po_status", old, status):
+                conflicts[idx] = [("PO status", _show("po_status", old), status)]
+                log.info("PO %s row %s (same PO, status only): PO status already holds %r", rec["po"], row, old)
+            assignments.append({"row": row, "ctr": rec["ctr"], "currency": rec.get("currency", ""),
+                                "fields": {"po_status": status}, "_source": None,
+                                "_conflict_names": ["po_status"] if idx in conflicts else []})
+
         if conflicts:
             dlg = _OverwriteDialog(self, conflicts, titles)
             ok = dlg.exec() == QDialog.DialogCode.Accepted
@@ -930,11 +1099,16 @@ class POSectionWidget(QGroupBox):
                     for n in assignments[idx]["_conflict_names"]:
                         assignments[idx]["fields"].pop(n, None)
 
+        assignments = [a for a in assignments if a["fields"]]      # a status-only row the user chose to keep as it is
+        extra = [a for a in assignments if a["_source"] is None]
         warnings = []
         for r in picked:
             warn, _ = self.problems(r)
             warnings += [f"PO {r.po.po_number} item {r.item.number}: {w}" for w in warn if "skipped" not in w]
-        text = f"Write {len(assignments)} PO item(s) into the tracker?"
+        text = f"Write {len(assignments) - len(extra)} PO item(s) into the tracker?"
+        if extra:
+            text += (f"\nThe PO status is also set on {len(extra)} other row(s) of the same PO "
+                     f"(rows {', '.join(str(a['row']) for a in extra)}).")
         if self._backup():
             text += "\nA timestamped backup copy is saved first."
         else:
@@ -966,7 +1140,8 @@ class POSectionWidget(QGroupBox):
         self._write_worker.start()
 
     def _written(self, written: list, skipped: list, backup, sources: list) -> None:
-        done = [sources[i] for i, _ctr, _row in written]
+        done = [sources[i] for i, _ctr, _row in written if sources[i] is not None]
+        status_only = len(written) - len(done)
         log.info("PO write finished: %d written (rows %s), %d skipped, backup %s", len(written),
                  [row for _i, _c, row in written], len(skipped), backup.name if backup else "none")
         for _i, ctr, reason in skipped:
@@ -975,7 +1150,9 @@ class POSectionWidget(QGroupBox):
         for r in done:
             self._remove(r, silent=True)
         self.invalidate_tracker_rows()
-        lines = [f"{len(written)} PO item(s) written."]
+        lines = [f"{len(done)} PO item(s) written."]
+        if status_only:
+            lines.append(f"PO status set on {status_only} other row(s) of the same PO.")
         if backup:
             lines.append(f"Backup: {backup}")
         if skipped:

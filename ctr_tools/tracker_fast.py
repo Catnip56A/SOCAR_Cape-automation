@@ -1401,13 +1401,14 @@ def _num(text: str):
 def read_tracker_rows(tracker_path: str | Path) -> list[dict]:
     """Every data row of the tracker that has a CTR number or a PO, with the cells a PO touches (read only):
     {"row", "client", "ctr", "po_type", "po", "line", "account", "description", "delivery" (date or None),
-     "value" (the CTR value S), "po_value" (T), "currency", "revision"}."""
+     "value" (the CTR value S), "po_value" (T), "currency", "revision", "po_status" (column W)}."""
     cfg, pcfg = CFG["ctr_tracker"], CFG["ctr_tracker_po"]
     letters = {
         "client": pcfg["col_company"], "ctr": cfg["col_ctr_number"], "po_type": pcfg["col_po_type"],
         "po": pcfg["col_po_number"], "line": pcfg["col_po_line"], "account": pcfg["col_account"],
         "description": cfg["col_description"], "delivery": pcfg["col_delivery"], "value": cfg["col_value"],
         "po_value": pcfg["col_value"], "currency": cfg["col_currency"], "revision": cfg["col_revision"],
+        "po_status": pcfg["col_po_status"],
     }
     by_letter = {v: k for k, v in letters.items()}
     out: list[dict] = []
@@ -1443,7 +1444,7 @@ def write_pos_fast(
 ) -> tuple[list[tuple[int, str, int]], list[tuple[int, str, str]], Path | None]:
     """Write purchase-order data into the tracker rows the user picked. Each assignment is
     {"row": int, "ctr": the CTR number the row must still carry, "currency": the PO's currency,
-     "fields": {"po_number", "po_line", "company", "account", "delivery" (date), "value", "po_type"} — only the
+     "fields": {"po_number", "po_line", "company", "account", "delivery" (date), "value", "po_type", "po_status"} — only the
      fields to write; a field not listed is left as it is}.
     Only those cells are touched, in the picked row; no row is inserted or moved, so no Excel is needed. A row whose
     CTR number is no longer the expected one (the tracker changed meanwhile) is skipped with a reason.
@@ -1507,6 +1508,8 @@ def write_pos_fast(
             _set_string_cell(_cell(pcfg["col_account"]), f["account"])
         if f.get("po_type"):
             _set_string_cell(_cell(pcfg["col_po_type"]), f["po_type"])
+        if f.get("po_status"):
+            _set_string_cell(_cell(pcfg["col_po_status"]), f["po_status"])
         if f.get("delivery") is not None:
             cell = _cell(pcfg["col_delivery"])
             _set_numeric_cell(cell, _excel_serial(f["delivery"]))

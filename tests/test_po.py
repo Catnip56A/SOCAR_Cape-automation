@@ -13,6 +13,25 @@ from ctr_tools import po as P
 from ctr_tools import tracker_fast as TF
 from ctr_tools.config import CFG
 
+from ctr_tools import po_view as _PV
+REAL_REVIEW = _PV._ClosedReviewDialog
+
+
+class AutoAcceptReview:
+    """The "check the PO status conclusions" window, pressed Accept at once (tests of other things use this)."""
+    entries: list = []
+
+    def __init__(self, parent, entries):
+        type(self).entries = entries
+
+    def exec(self):
+        return _PV.QDialog.DialogCode.Accepted
+
+    def deleteLater(self):
+        pass
+
+
+_PV._ClosedReviewDialog = AutoAcceptReview
 SAMPLE_DIR = H.ROOT / "TEST_Files" / "CTR tracker" / "PO"
 
 PO_TEXT = """COMPANY: {company}
@@ -495,7 +514,7 @@ def test_the_ctr_file_is_forgotten_when_the_ctr_changes_and_a_yellow_reminder_do
     assert any("Pricebook not checked" in m for m in w.reminders(r)) and yellow in r.note.text()
     w._read_pricebook(r, str(ctr_file))
     w._refresh_note(r)
-    assert (r.ctr_pricebook, r.ctr_file_ctr) == ("4410000001", "CTR-26-111") and w.reminders(r) == []
+    assert (r.ctr_pricebook, r.ctr_file_ctr) == ("4410000001", "CTR-26-111") and [m for m in w.reminders(r) if "PO status" not in m] == []
     assert not any("Pricebook differs" in x for x in w.problems(r)[0])
     w._select_row(r, 3)                                                    # another CTR: the file no longer applies
     assert r.ctr_file == "" and r.ctr_pricebook == "" and r.file_btn.text() == "CTR file…"

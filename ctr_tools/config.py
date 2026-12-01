@@ -431,6 +431,13 @@ _DEFAULTS: dict = {
         "col_delivery":  "Q",    # the PO's Delivery Date (the tracker's "PO Valid from")
         "col_value":     "T",    # PO value, in the PO's own currency (the row's Currency column says which)
         "col_po_type":   "E",    # Type of PO — typed by the user, not on the PDF
+        "col_po_status": "W",    # PO Status — set to the closed value when the PO says it has been closed
+        "closed_value":  "CLOSED",
+        # The sentence a closed SAP PO prints. The reader compares the PO text with it (RapidFuzz, capitals and
+        # spacing ignored): a score of at least closed_match is "closed"; a "closed" word near PO / purchase order
+        # that scores lower — or sits in a sentence with a negation — is "unsure" and the user is asked.
+        "closed_phrase": "THIS PO HAS BEEN CLOSED - ALL REQUIREMENTS HAVE BEEN FULFILLED",
+        "closed_match":  88,
         "label_po_number":   "Purchase Order No:",
         "label_order_date":  "Order Date:",
         "label_currency":    "Currency:",
