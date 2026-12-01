@@ -277,7 +277,8 @@
     "BP EXPLORATION (CASPIAN SEA)":              "BPCS",
     "THE BAKU-TBILISI-CEYHAN PIPELINE COMPANY":  "BTC",
     "GEORGIAN PIPELINE COMPANY":                 "GPC",
-    "PD&MS ENERGY (AZERBAIJAN)":                 "PD&MS"
+    "PD&MS ENERGY (AZERBAIJAN)":                 "PD&MS",
+    "CASPIAN DRILLING COMPANY":                  "CDC"
   },
 
   "ctr_request_extras": {

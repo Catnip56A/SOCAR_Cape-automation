@@ -49,6 +49,7 @@ class POItem:
     account:          str = ""
     delivery:         date | None = None
     amount:           float | None = None
+    ctr_ref:          str = ""                # a CTR number written in the PO (CDC: "QUOTE#CTR-25-437") — a suggestion
 
 
 @dataclass
@@ -61,7 +62,7 @@ class POData:
     total:       float | None = None
     items:       list[POItem] = field(default_factory=list)
     notes:       list[str] = field(default_factory=list)    # things worth a warning (a total that does not add up …)
-    kind:        str = "bp"        # "bp" (SAP purchase order of BP / AIOC …), "pdms" (PD&MS)
+    kind:        str = "bp"        # "bp" (SAP purchase order of BP / AIOC …), "pdms" (PD&MS) or "cdc" (Caspian Drilling)
     closed:      str = "no"        # "yes" (the PO says it is closed), "unsure" (looks like it, ask the user) or "no"
     closed_text: str = ""          # the text of the PO that made it "yes" / "unsure" (shown to the user)
 
@@ -228,10 +229,73 @@ def parse_pdms_text(text: str, path: str = "") -> POData:
     return po
 
 
+# ── CDC (Caspian Drilling Company) service purchase orders ───────────────────────────────────────────────
+
+def is_cdc_text(text: str) -> bool:
+    return "SERVICE PURCHASE ORDER" in text and "TOTAL ORDER VALUE" in text
+
+
+_CDC_MONEY = r"\d{1,3}(?: \d{3})*\.\d{2}|\d+\.\d{2}"          # "7 690.48": a space separates the thousands
+
+
+def _us_date(text: str) -> date | None:
+    m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", text or "")
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(1)), int(m.group(2)))      # month / day / year
+    except ValueError:
+        return None
+
+
+def parse_cdc_text(text: str, path: str = "") -> POData:
+    """A CDC service purchase order: one PO is one CTR, so all its lines are one item whose amount is TOTAL ORDER VALUE.
+    The PO number is printed "PO/25-3450" (as the tracker holds it); PO CREATION (month/day/year) is the PO's date."""
+    name = Path(path).name or "The file"
+    po = POData(path=str(path), kind="cdc")
+    po.closed, po.closed_text = detect_closed(text)
+    m = re.search(r"PO/\d{2}-\d+", text)
+    if not m:
+        raise POError(f"{name} does not look like a CDC purchase order (no PO/yy-nnnn number found).")
+    po.po_number = m.group(0)
+    m = re.search(r"PURCHASER\s+Name:\s*([^\n]+)", text)
+    po.company = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    m = re.search(rf"TOTAL\s+ORDER\s+VALUE\s*({_CDC_MONEY})\s*\(\s*([A-Za-z]{{3}})\s*\)", text)
+    if m:
+        po.total = _money(m.group(1).replace(" ", ""))
+        po.currency = m.group(2).upper()
+    approval = re.search(r"PO\s+APPROVAL\s*(\d{1,2}/\d{1,2}/\d{4})", text)
+    created = None
+    for dm in re.finditer(r"\d{1,2}/\d{1,2}/\d{4}", text):
+        if approval and dm.start() >= approval.start(1) and dm.end() <= approval.end(1):
+            continue
+        created = _us_date(dm.group(0))
+        break
+    po.order_date = created
+    missing = [n for n, v in (("company", po.company), ("TOTAL ORDER VALUE", po.total), ("currency", po.currency)) if not v and v != 0]
+    if missing:
+        raise POError(f"{name}: the CDC purchase order has no {', '.join(missing)} that could be read.")
+    nets = []
+    for ln in text.splitlines():
+        if re.match(r"^\s*\d+\s+\d+\s+[A-Z]{2,}\s+\S+", ln):
+            figs = re.findall(_CDC_MONEY, ln)
+            if figs:
+                nets.append(_money(figs[-1].replace(" ", "")) or 0.0)
+    if nets and abs(sum(nets) - po.total) > 0.005:
+        po.notes.append(f"the lines add up to {sum(nets):,.2f} but the total order value is {po.total:,.2f}")
+    ref = re.search(r"CTR-\d{2}-\d{2,5}", text)
+    po.items.append(POItem(number=1, description="", delivery=created, amount=po.total, ctr_ref=ref.group(0) if ref else ""))
+    if created is None:
+        po.notes.append("item 1 has no PO creation date")
+    return po
+
+
 def parse_po_text(text: str, path: str = "") -> POData:
     """The fields of a purchase order from its text (split out of read_po so tests can feed it text)."""
     if is_pdms_text(text):
         return parse_pdms_text(text, path)
+    if is_cdc_text(text):
+        return parse_cdc_text(text, path)
     cfg = CFG["ctr_tracker_po"]
     po = POData(path=str(path))
     po.closed, po.closed_text = detect_closed(text)
@@ -461,6 +525,8 @@ def suggest_rows(item: POItem, rows: list[dict], limit: int | None = None) -> li
     Only a help — the user picks the row (and can pick any row by typing its CTR number)."""
     limit = limit or int(CFG["ctr_tracker_po"].get("suggestions", 8))
     typed = {ctr_base(m.group(0)) for m in _CTR_REF_RE.finditer(item.description or "")}
+    if item.ctr_ref:
+        typed.add(ctr_base(item.ctr_ref))
     typed.discard("")
     out: dict[int, dict] = {}
     for r in rows:

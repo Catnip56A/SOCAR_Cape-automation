@@ -463,6 +463,7 @@ _DEFAULTS: dict = {
         "THE BAKU-TBILISI-CEYHAN PIPELINE COMPANY":  "BTC",
         "GEORGIAN PIPELINE COMPANY":                 "GPC",
         "PD&MS ENERGY (AZERBAIJAN)":                 "PD&MS",
+        "CASPIAN DRILLING COMPANY":                  "CDC",
     },
 
     # The "Additional Information / Type of Scaffold System / TRANSPORT"
