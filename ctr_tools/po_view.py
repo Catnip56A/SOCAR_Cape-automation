@@ -20,8 +20,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex, QSettings, QSortFilterProxyModel, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QKeyEvent, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QSettings, QSortFilterProxyModel, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QKeyEvent, QPalette, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -70,6 +70,24 @@ def _po_key(text) -> str:
 
 
 _GREY = "#E0E0E0"          # a cell the app does not let the user change for this kind of PO
+
+
+class _DeleteKey(QObject):
+    """Calls `callback` when the Delete key is pressed on the table (the key of a cell editor is left alone)."""
+
+    def __init__(self, table, callback):
+        super().__init__(table)
+        self._callback = callback
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Delete:
+            self._callback()
+            return True
+        return False
+
+
+def install_delete_key(table, callback) -> None:
+    table.installEventFilter(_DeleteKey(table, callback))
 
 
 def _fmt_money(v) -> str:
@@ -420,7 +438,15 @@ class POSectionWidget(QGroupBox):
 
         self._tbl = _make_table(_HEADERS, stretch_col=_C_DESC)
         self._tbl.setFixedHeight(220)
-        self._tbl.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)   # a blue row made the red notes unreadable
+        # Rows are picked with Ctrl / Shift + click and removed from the list with the Delete key (nothing is written).
+        # A light selection colour keeps the red / yellow notes readable (a dark blue row made them unreadable).
+        self._tbl.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        pal = self._tbl.palette()
+        pal.setColor(QPalette.ColorRole.Highlight, QColor("#BBDEFB"))
+        pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#000000"))
+        self._tbl.setPalette(pal)
+        self._tbl.setToolTip("Select items with Ctrl / Shift + click, then press Delete to remove them from the list.")
+        install_delete_key(self._tbl, self.remove_selected)
         for col, w in ((_C_PO, 90), (_C_ITEM, 40), (_C_COMPANY, 80), (_C_VALUE, 110), (_C_DELIVERY, 90),
                        (_C_ACCOUNT, 110), (_C_TYPE, 120), (_C_STATUS, 105), (_C_CTR, 330), (_C_FILE, 80), (_C_NOTE, 300),
                        (_C_REMOVE, 28)):
@@ -588,8 +614,8 @@ class POSectionWidget(QGroupBox):
         t.setItem(row, _C_DELIVERY, _ro_item(_fmt_date(r.item.delivery)))
         t.setItem(row, _C_ACCOUNT, _ro_item(r.item.account))
         if r.po.kind not in SAP_KINDS:
-            # A PD&MS PO is one CTR: it has no description, account assignment, Type of PO or pricebook to use, so
-            # those cells are greyed out and cannot be edited.
+            # A PD&MS / CDC PO is one CTR: it has no description, account assignment or pricebook to use, so those
+            # cells are greyed out and cannot be edited. (Type of PO stays open: LIMIT/FIX … may be typed or left empty.)
             grey = QBrush(QColor(_GREY))
             for col in (_C_DESC, _C_ACCOUNT):
                 t.item(row, col).setBackground(grey)
@@ -610,9 +636,6 @@ class POSectionWidget(QGroupBox):
         r.type_combo.lineEdit().setPlaceholderText("e.g. LIMIT/FIX")
         r.type_combo.setToolTip("Type of PO — type it, or pick one you used before ('Type of PO suggestions…' removes "
                                 "old suggestions). Left blank, the cell is not touched.")
-        if r.po.kind not in SAP_KINDS:
-            r.type_combo.setEnabled(False)
-            r.type_combo.setToolTip("Not used for this kind of PO (the cell is left as it is).")
         t.setCellWidget(row, _C_TYPE, r.type_combo)
 
         closed_value = CFG["ctr_tracker_po"].get("closed_value", "CLOSED")
@@ -733,6 +756,16 @@ class POSectionWidget(QGroupBox):
     def _closed_value(self, r: _PORow) -> str:
         """The PO status to write for this item ("" = leave the cell alone)."""
         return CFG["ctr_tracker_po"].get("closed_value", "CLOSED") if r.status_combo.currentIndex() == 1 else ""
+
+    def remove_selected(self) -> int:
+        """Remove the selected items (Ctrl / Shift + click, then Delete) from the list. Nothing is written."""
+        picked = sorted({i.row() for i in self._tbl.selectionModel().selectedRows()}, reverse=True)
+        if not picked:
+            return 0
+        log.info("PO: %d selected item(s) removed from the list by the user (nothing written)", len(picked))
+        for i in picked:
+            self._remove(self._rows[i], silent=True)
+        return len(picked)
 
     def _remove(self, r: _PORow, silent: bool = False) -> None:
         if not silent:
@@ -1050,7 +1083,7 @@ class POSectionWidget(QGroupBox):
         if r.item.amount is not None:
             f["value"] = r.item.amount
         t = r.type_combo.currentText().strip()
-        if t and r.po.kind in SAP_KINDS:
+        if t:
             f["po_type"] = t
         if self._closed_value(r):
             f["po_status"] = self._closed_value(r)

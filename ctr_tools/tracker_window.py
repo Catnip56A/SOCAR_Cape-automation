@@ -32,7 +32,7 @@ from datetime import date as _date
 
 from PySide6.QtCore import QSettings, QThread, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel,
+    QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QProgressDialog, QPushButton, QRadioButton,
     QScrollArea, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -43,7 +43,7 @@ from ctr_tools.tracker import (
 )
 from ctr_tools.tracker_fast import IN_BATCH_CONFLICT_MARKER, find_older_revisions, write_entries_fast
 from ctr_tools.po import ctr_base
-from ctr_tools.po_view import POSectionWidget
+from ctr_tools.po_view import POSectionWidget, install_delete_key
 from ctr_tools.tasks import TASKS
 from ctr_tools.window import _file_picker_row, _group_css, _highlight_row, _make_table, _ro_item
 
@@ -412,6 +412,10 @@ class CTRTrackerWidget(QWidget):
 
         self._batch_tbl = _make_table(_BATCH_HEADERS, stretch_col=_BC_DESC)
         self._batch_tbl.setFixedHeight(220)
+        # Ctrl / Shift + click picks several CTRs; Delete removes them from the batch (nothing is written)
+        self._batch_tbl.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._batch_tbl.setToolTip("Select CTRs with Ctrl / Shift + click, then press Delete to remove them from the batch.")
+        install_delete_key(self._batch_tbl, self.remove_selected_batch_rows)
         gl.addWidget(self._batch_tbl)
 
         self._write_btn = QPushButton("Write Batch to Tracker…")
@@ -662,6 +666,17 @@ class CTRTrackerWidget(QWidget):
                 del self._batch[r]
                 break
         self._refresh_batch_state()
+
+    def remove_selected_batch_rows(self) -> int:
+        """Remove the CTRs selected in the batch table (Ctrl / Shift + click, then Delete). Nothing is written."""
+        picked = sorted({i.row() for i in self._batch_tbl.selectionModel().selectedRows()}, reverse=True)
+        for r in picked:
+            log.info("CTR removed from the batch: %s (nothing written)", self._batch[r].ctr_number)
+            self._batch_tbl.removeRow(r)
+            del self._batch[r]
+        if picked:
+            self._refresh_batch_state()
+        return len(picked)
 
     def _remove_written_from_batch(self, written: list[tuple[int, str, int]]) -> None:
         """Drops only the entries that were actually written, by their

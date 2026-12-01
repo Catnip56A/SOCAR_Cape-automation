@@ -86,7 +86,7 @@ def test_the_ctr_in_a_cdc_po_is_the_first_suggestion_and_a_cdc_row_writes_only_w
     TP._load(w, po)
     r = w._rows[0]
     assert r.suggested and r.suggested[0]["row"] in {x["row"] for x in rows if P.ctr_base(x["ctr"]) == P.ctr_base(rec["ctr"])}
-    assert not r.type_combo.isEnabled() and not r.file_btn.isEnabled()
+    assert r.type_combo.isEnabled() and not r.file_btn.isEnabled()          # Type of PO stays open, the pricebook button is off
     TP._pick(w, r, rec["row"])
     f = w._fields_of(r)
     assert f == {"po_number": "PO/25-3450", "company": "CDC", "delivery": date(2025, 11, 3), "value": 7690.48}, f

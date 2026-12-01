@@ -67,7 +67,7 @@ def test_a_pdms_row_is_greyed_out_and_writes_only_what_it_has():
     w = TP._section(work)
     TP._load(w, P.parse_po_text(_pdms(), "pdms.pdf"))
     r = w._rows[0]
-    assert not r.type_combo.isEnabled() and not r.file_btn.isEnabled()
+    assert r.type_combo.isEnabled() and not r.file_btn.isEnabled()          # Type of PO stays open, the pricebook button is off
     from ctr_tools import po_view as PV
     assert w._tbl.item(0, PV._C_DESC).background().color().name() == "#e0e0e0"          # greyed: not used for this kind
     assert w._tbl.item(0, PV._C_ACCOUNT).background().color().name() == "#e0e0e0"
@@ -75,7 +75,10 @@ def test_a_pdms_row_is_greyed_out_and_writes_only_what_it_has():
     r.type_combo.setEditText("LIMIT")                                          # even if something is in the box ...
     f = w._fields_of(r)
     assert f == {"po_number": "PO-0000004843", "company": "PD&MS", "delivery": date(2026, 11, 12),
-                 "value": 68434.80}, f                                        # ... no PO line, account or Type of PO
+                 "value": 68434.80, "po_type": "LIMIT"}, f                    # ... no PO line or account; Type of PO is written
+    r.type_combo.setEditText("")
+    assert "po_type" not in w._fields_of(r)                                    # left empty: the cell is not touched
+    r.type_combo.setEditText("LIMIT/FIX")
     assert not any("ricebook" in x for x in w.reminders(r)) and not any("ricebook" in x for x in w.problems(r)[0])
     seen, old = TP._patch_boxes()
     try:
@@ -86,7 +89,7 @@ def test_a_pdms_row_is_greyed_out_and_writes_only_what_it_has():
         TP._unpatch(old)
     row = {x["row"]: x for x in TF.read_tracker_rows(work)}[rec["row"]]
     assert (row["po"], row["line"], row["client"], row["po_value"]) == ("PO-0000004843", "", "PD&MS", 68434.80)   # no PO line
-    assert row["delivery"] == date(2026, 11, 12) and not row["account"] and not row["po_type"]
+    assert row["delivery"] == date(2026, 11, 12) and not row["account"] and row["po_type"] == "LIMIT/FIX"
     w.deleteLater()
 
 
