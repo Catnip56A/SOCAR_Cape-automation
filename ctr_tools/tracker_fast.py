@@ -1400,7 +1400,7 @@ def _num(text: str):
 
 def read_tracker_rows(tracker_path: str | Path) -> list[dict]:
     """Every data row of the tracker that has a CTR number or a PO, with the cells a PO touches (read only):
-    {"row", "client", "ctr", "po_type", "po", "line", "account", "description", "delivery" (date or None),
+    {"row", "client", "ctr", "po_type", "po", "line", "account", "description", "delivery" (date or None), "delivery_to" (date or None),
      "value" (the CTR value S), "po_value" (T), "currency", "revision", "po_status" (column W)}."""
     cfg, pcfg = CFG["ctr_tracker"], CFG["ctr_tracker_po"]
     letters = {
@@ -1409,6 +1409,7 @@ def read_tracker_rows(tracker_path: str | Path) -> list[dict]:
         "description": cfg["col_description"], "delivery": pcfg["col_delivery"], "value": cfg["col_value"],
         "po_value": pcfg["col_value"], "currency": cfg["col_currency"], "revision": cfg["col_revision"],
         "po_status": pcfg["col_po_status"],
+        "delivery_to": pcfg.get("col_delivery_to", "R"),
     }
     by_letter = {v: k for k, v in letters.items()}
     out: list[dict] = []
@@ -1428,8 +1429,9 @@ def read_tracker_rows(tracker_path: str | Path) -> list[dict]:
             continue
         for key in ("value", "po_value"):
             rec[key] = _num(rec.get(key))
-        serial = _num(rec.get("delivery"))
-        rec["delivery"] = _EXCEL_EPOCH + timedelta(days=int(serial)) if serial is not None else None
+        for key in ("delivery", "delivery_to"):
+            serial = _num(rec.get(key))
+            rec[key] = _EXCEL_EPOCH + timedelta(days=int(serial)) if serial is not None else None
         for key in letters:
             rec.setdefault(key, None if key in ("value", "po_value", "delivery") else "")
         out.append(rec)
@@ -1514,6 +1516,11 @@ def write_pos_fast(
             cell = _cell(pcfg["col_delivery"])
             _set_numeric_cell(cell, _excel_serial(f["delivery"]))
             _restyle(cell, pcfg["col_delivery"], _DATE_FORMAT)
+        if f.get("delivery_to") is not None:
+            col_to = pcfg.get("col_delivery_to", "R")
+            cell = _cell(col_to)
+            _set_numeric_cell(cell, _excel_serial(f["delivery_to"]))
+            _restyle(cell, col_to, _DATE_FORMAT)
         if f.get("value") is not None:
             cell = _cell(pcfg["col_value"])
             _set_numeric_cell(cell, f["value"])

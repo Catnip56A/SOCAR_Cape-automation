@@ -41,7 +41,7 @@ def _cdc(rev="1", created="11/03/2025", approved="11/20/2026", total="7 690.48")
 
 def test_a_cdc_po_is_one_item_with_the_printed_number_the_creation_date_and_the_total():
     po = P.parse_po_text(_cdc())
-    assert po.kind == "cdc" and po.po_number == "PO/25-3450" and po.currency == "AZN"
+    assert po.kind == "cdc" and po.po_number == "PO/25-3450" and po.currency == "AZN" and po.revision == "1"
     assert po.total == 7690.48 and P.short_company(po.company) == "CDC"        # the space is a thousands separator
     assert len(po.items) == 1 and po.items[0].amount == 7690.48 and not po.notes
     assert po.items[0].delivery == date(2025, 11, 3)                          # PO CREATION, month / day / year
@@ -70,7 +70,14 @@ def test_the_two_sample_cdc_pos_are_read():
         "PO/25-3450", 7690.48, "AZN", date(2025, 11, 3), "CTR-25-437")
     assert (b.po_number, b.total, b.items[0].delivery, b.items[0].ctr_ref) == (
         "PO/25-1694", 4936.54, date(2025, 5, 29), "CTR-25-251")
-    assert not a.notes and not b.notes
+    assert not a.notes and not b.notes and a.revision == b.revision == "1"
+
+
+def test_a_bp_change_number_is_read_as_the_revision():
+    f = TP.SAMPLE_DIR / "5_.PO_4301418279 (CLOSED).PDF"
+    if not f.exists():
+        raise H.Skip("the BP sample is not here")
+    assert P.read_po(f).revision == "3"
 
 
 def test_the_ctr_in_a_cdc_po_is_the_first_suggestion_and_a_cdc_row_writes_only_what_it_has():
@@ -87,6 +94,11 @@ def test_the_ctr_in_a_cdc_po_is_the_first_suggestion_and_a_cdc_row_writes_only_w
     r = w._rows[0]
     assert r.suggested and r.suggested[0]["row"] in {x["row"] for x in rows if P.ctr_base(x["ctr"]) == P.ctr_base(rec["ctr"])}
     assert r.type_combo.isEnabled() and not r.file_btn.isEnabled()          # Type of PO stays open, the pricebook button is off
+    assert any("Revision 1 of the PO" in x for x in w.problems(r)[1])                         # shown as information
+    w.resize(1500, 500)
+    w.show()
+    H.pump()
+    assert w._tbl.rowHeight(0) > 46, w._tbl.rowHeight(0)                       # the row grows so the whole note shows
     TP._pick(w, r, rec["row"])
     f = w._fields_of(r)
     assert f == {"po_number": "PO/25-3450", "company": "CDC", "delivery": date(2025, 11, 3), "value": 7690.48}, f

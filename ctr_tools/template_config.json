@@ -252,6 +252,7 @@
     "col_delivery":  "Q",
     "col_value":     "T",
     "col_po_type":   "E",
+    "col_delivery_to": "R",
     "col_po_status": "W",
     "closed_value":  "CLOSED",
     "closed_phrase": "THIS PO HAS BEEN CLOSED - ALL REQUIREMENTS HAVE BEEN FULFILLED",

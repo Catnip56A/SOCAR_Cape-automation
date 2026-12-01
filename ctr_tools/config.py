@@ -431,6 +431,7 @@ _DEFAULTS: dict = {
         "col_delivery":  "Q",    # the PO's Delivery Date (the tracker's "PO Valid from")
         "col_value":     "T",    # PO value, in the PO's own currency (the row's Currency column says which)
         "col_po_type":   "E",    # Type of PO — typed by the user, not on the PDF
+        "col_delivery_to": "R",  # PO Valid to — the second date of "Delivery Date: 23-DEC-2025 TO 31-DEC-2026"
         "col_po_status": "W",    # PO Status — set to the closed value when the PO says it has been closed
         "closed_value":  "CLOSED",
         # The sentence a closed SAP PO prints. The reader compares the PO text with it (RapidFuzz, capitals and

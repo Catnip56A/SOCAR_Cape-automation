@@ -57,6 +57,7 @@ _FIELDS = {
     "po_number": ("po", "PO number"), "po_line": ("line", "PO line"), "company": ("client", "Company"),
     "account": ("account", "Account assignment"), "delivery": ("delivery", "Delivery date"),
     "value": ("po_value", "PO value"), "po_type": ("po_type", "Type of PO"), "po_status": ("po_status", "PO status"),
+    "delivery_to": ("delivery_to", "PO valid to"),
 }
 
 
@@ -69,7 +70,19 @@ def _po_key(text) -> str:
         return t.upper()
 
 
-_GREY = "#E0E0E0"          # a cell the app does not let the user change for this kind of PO
+_GREY = "#E0E0E0"          # a cell or box the app does not let the user change for this kind of PO
+
+
+def _grey_out(widget: QWidget) -> None:
+    """Disable a box / button and give it the same grey as the greyed table cells. A palette is used, not a style
+    sheet (a style sheet on a widget makes the tooltips of its children render black)."""
+    widget.setEnabled(False)
+    pal = widget.palette()
+    for group in (QPalette.ColorGroup.Disabled, QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        for role in (QPalette.ColorRole.Button, QPalette.ColorRole.Base, QPalette.ColorRole.Window):
+            pal.setColor(group, role, QColor(_GREY))
+    widget.setPalette(pal)
+    widget.setAutoFillBackground(True)
 
 
 class _DeleteKey(QObject):
@@ -107,7 +120,7 @@ def _same(field_name: str, old, new) -> bool:
             return abs(float(old) - float(new)) < 0.005
         except (TypeError, ValueError):
             return False
-    if field_name == "delivery":
+    if field_name in ("delivery", "delivery_to"):
         return old == new
     if field_name == "po_line":
         try:
@@ -120,7 +133,7 @@ def _same(field_name: str, old, new) -> bool:
 def _show(field_name: str, v) -> str:
     if field_name == "value":
         return _fmt_money(v)
-    if field_name == "delivery":
+    if field_name in ("delivery", "delivery_to"):
         return _fmt_date(v)
     return "" if v is None else str(v)
 
@@ -611,7 +624,8 @@ class POSectionWidget(QGroupBox):
         t.setItem(row, _C_ITEM, _ro_item(str(r.item.number)))
         t.setItem(row, _C_DESC, _ro_item(r.item.description))
         t.setItem(row, _C_VALUE, _ro_item(f"{_fmt_money(r.item.amount)} {r.po.currency}"))
-        t.setItem(row, _C_DELIVERY, _ro_item(_fmt_date(r.item.delivery)))
+        shown = _fmt_date(r.item.delivery) + (f" – {_fmt_date(r.item.delivery_to)}" if r.item.delivery_to else "")
+        t.setItem(row, _C_DELIVERY, _ro_item(shown))
         t.setItem(row, _C_ACCOUNT, _ro_item(r.item.account))
         if r.po.kind not in SAP_KINDS:
             # A PD&MS / CDC PO is one CTR: it has no description, account assignment or pricebook to use, so those
@@ -670,7 +684,7 @@ class POSectionWidget(QGroupBox):
                               "taken automatically from a CTR loaded in the batch above.")
         r.file_btn.clicked.connect(lambda _=None, rr=r: self._choose_ctr_file(rr))
         if r.po.kind not in SAP_KINDS:
-            r.file_btn.setEnabled(False)
+            _grey_out(r.file_btn)
             r.file_btn.setToolTip("Not used for this kind of PO (it has no pricebook).")
         t.setCellWidget(row, _C_FILE, r.file_btn)
 
@@ -850,7 +864,8 @@ class POSectionWidget(QGroupBox):
             # nothing and nothing is written until a CTR is chosen from the list.
             combo.setCurrentIndex(-1)
             combo.setEditText(text_before or r.item.description)
-        combo.lineEdit().setPlaceholderText("type a CTR number or words of the description")
+        combo.lineEdit().setPlaceholderText(
+            "type a CTR number or words of the description" if r.item.description else "type the CTR number")
         combo.blockSignals(False)
         self._on_ctr_changed(r)
 
@@ -1029,6 +1044,9 @@ class POSectionWidget(QGroupBox):
             warn.append(f"PO status is uncertain (the PO says “{r.po.closed_text}”) — it will NOT be changed; set CLOSED "
                         "or (leave as is) to decide.")
         warn += [n[0].upper() + n[1:] + "." for n in r.po.notes if f"item {r.item.number}" in n or "total" in n]
+        if r.po.revision:
+            info.append(f"Revision {r.po.revision} of the PO — the same PO number, so a different value already in the "
+                        "tracker is asked about when you write.")
         return warn, info
 
     def reminders(self, r: _PORow) -> list[str]:
@@ -1066,6 +1084,14 @@ class POSectionWidget(QGroupBox):
                  + [f'<span style="color:{MUTED}">{i}</span>' for i in info])
         r.note.setText("<br>".join(parts))
         r.note.setToolTip(r.note.text())
+        # the whole note is shown in its cell: the row grows with the wrapped text (the table scrolls, the window
+        # does not get taller)
+        try:
+            row = self._rows.index(r)
+            width = max(120, self._tbl.columnWidth(_C_NOTE) - 8)
+            self._tbl.setRowHeight(row, max(46, r.note.heightForWidth(width) + 10))
+        except ValueError:
+            pass
 
     # ── writing ─────────────────────────────────────────────────────────────
 
@@ -1080,6 +1106,8 @@ class POSectionWidget(QGroupBox):
             f["account"] = r.item.account
         if r.item.delivery is not None:
             f["delivery"] = r.item.delivery
+        if r.item.delivery_to is not None:
+            f["delivery_to"] = r.item.delivery_to
         if r.item.amount is not None:
             f["value"] = r.item.amount
         t = r.type_combo.currentText().strip()

@@ -48,6 +48,7 @@ class POItem:
     master_agreement: str = ""
     account:          str = ""
     delivery:         date | None = None
+    delivery_to:      date | None = None      # the "TO" date of "Delivery Date: 23-DEC-2025 TO 31-DEC-2026" (PO Valid to)
     amount:           float | None = None
     ctr_ref:          str = ""                # a CTR number written in the PO (CDC: "QUOTE#CTR-25-437") — a suggestion
 
@@ -63,6 +64,7 @@ class POData:
     items:       list[POItem] = field(default_factory=list)
     notes:       list[str] = field(default_factory=list)    # things worth a warning (a total that does not add up …)
     kind:        str = "bp"        # "bp" (SAP purchase order of BP / AIOC …), "pdms" (PD&MS) or "cdc" (Caspian Drilling)
+    revision:    str = ""          # the PO's revision: "Change 3" of a BP PO, "Rev. 1" of a CDC PO (information only)
     closed:      str = "no"        # "yes" (the PO says it is closed), "unsure" (looks like it, ask the user) or "no"
     closed_text: str = ""          # the text of the PO that made it "yes" / "unsure" (shown to the user)
 
@@ -264,6 +266,8 @@ def parse_cdc_text(text: str, path: str = "") -> POData:
     if m:
         po.total = _money(m.group(1).replace(" ", ""))
         po.currency = m.group(2).upper()
+    m = re.search(r"Rev\.?\s*(\d+)", text)
+    po.revision = m.group(1) if m else ""
     approval = re.search(r"PO\s+APPROVAL\s*(\d{1,2}/\d{1,2}/\d{4})", text)
     created = None
     for dm in re.finditer(r"\d{1,2}/\d{1,2}/\d{4}", text):
@@ -332,6 +336,8 @@ def parse_po_text(text: str, path: str = "", kind: str | None = None) -> POData:
     cfg = CFG["ctr_tracker_po"]
     po = POData(path=str(path), kind=kind if kind in SAP_KINDS else "bp")
     po.closed, po.closed_text = detect_closed(text)
+    m_rev = re.search(r"Purchase Order\s+\d+\s+Change\s+(\d+)", text)
+    po.revision = m_rev.group(1) if m_rev else ""
     lines = [ln.rstrip() for ln in text.splitlines()]
 
     def after(label: str) -> str:
@@ -365,7 +371,11 @@ def parse_po_text(text: str, path: str = "", kind: str | None = None) -> POData:
     end = next((i for i, ln in enumerate(lines) if cfg["label_total"] in ln), None)
     if start is None or end is None or end <= start:
         raise POError(f"{Path(path).name or 'The file'}: the item list of the purchase order was not found.")
-    block = lines[start + 1:end]
+    # A page break in the middle of the list prints a footer (date, "PO No: … Page 1 of 2") and a header (company, PO
+    # title, the column titles) between two lines of one item; they must not become part of that item.
+    page_noise = re.compile(r"PO No:\s*\d+\s+Page\s+\d+\s+of\s+\d+|^\s*COMPANY:|^\s*Purchase Order\s+\d+|"
+                            r"^\s*Item\s+Description\s+Quantity", re.I)
+    block = [ln for ln in lines[start + 1:end] if not page_noise.search(ln)]
 
     total_line = lines[end]
     amounts = _MONEY_RE.findall(total_line)
@@ -408,9 +418,11 @@ def parse_po_text(text: str, path: str = "", kind: str | None = None) -> POData:
 
         item.pricebook = field_value(cfg["label_pricebook"], ["Master Agreement #", cfg["label_account"]])
         item.master_agreement = field_value("Master Agreement #", [cfg["label_account"], cfg["label_delivery"]])
-        item.account = field_value(cfg["label_account"], [cfg["label_delivery"]])
+        item.account = re.sub(r"\s+[\d,]+\.\d{2}$", "", field_value(cfg["label_account"], [cfg["label_delivery"]]))
         delivery_text = field_value(cfg["label_delivery"], ["\n\n"])
         item.delivery = _parse_date(delivery_text)
+        m_to = re.search(r"\bTO\s+(\d{1,2}-[A-Za-z]{3}-\d{4})", delivery_text, re.I)
+        item.delivery_to = _parse_date(m_to.group(1)) if m_to else None
         # the item's amount: the last money figure of its text (after the delivery date, where the PDF prints it)
         tail = joined[joined.find(cfg["label_delivery"]):] if cfg["label_delivery"] in joined else joined
         figures = _MONEY_RE.findall(tail) or _MONEY_RE.findall(" ".join(chunk))

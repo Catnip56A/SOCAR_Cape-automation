@@ -61,6 +61,29 @@ def test_the_two_sample_pdms_pos_are_read():
     assert a.kind == b.kind == "pdms"
 
 
+def test_a_bp_delivery_with_to_gives_valid_from_and_valid_to_even_across_a_page_break():
+    f = TP.SAMPLE_DIR / "10_.PO_4301514202.PDF"
+    if not f.exists():
+        raise H.Skip("the 9-item sample PO is not here")
+    po = P.read_po(f)
+    assert len(po.items) == 9 and not po.notes                                # the items add up to the total now
+    assert all(i.delivery_to == date(2026, 12, 31) for i in po.items)
+    assert po.items[0].delivery == date(2025, 12, 23) and po.items[1].delivery == date(2025, 12, 22)
+    four = po.items[3]                                                        # the page break falls inside this item
+    assert four.amount == 268810.20 and four.account == "CC 10AZEO2170" and four.delivery_to == date(2026, 12, 31)
+    one = P.read_po(TP.SAMPLE_DIR / "2_.PO_4301562184.PDF")
+    assert one.items[0].delivery_to is None                                   # a single date has no "to"
+
+
+def test_the_writer_writes_po_valid_to_and_reads_it_back():
+    work = TP._copy("po_valid_to.xlsm")
+    rec = TP._free_row(TF.read_tracker_rows(work))
+    a = TP._assignment(rec, delivery_to=date(2027, 6, 30))
+    TF.write_pos_fast(work, [a], make_backup=False)
+    row = {r["row"]: r for r in TF.read_tracker_rows(work)}[rec["row"]]
+    assert row["delivery"] == date(2027, 1, 5) and row["delivery_to"] == date(2027, 6, 30)
+
+
 def test_a_pdms_row_is_greyed_out_and_writes_only_what_it_has():
     work = TP._copy("po_pdms_ui.xlsm")
     rec = TP._free_row(TF.read_tracker_rows(work))
@@ -68,8 +91,12 @@ def test_a_pdms_row_is_greyed_out_and_writes_only_what_it_has():
     TP._load(w, P.parse_po_text(_pdms(), "pdms.pdf"))
     r = w._rows[0]
     assert r.type_combo.isEnabled() and not r.file_btn.isEnabled()          # Type of PO stays open, the pricebook button is off
+    from ctr_tools.po_view import QPalette
+    for box in (r.file_btn,):                                      # greyed like the cells, not only disabled
+        assert box.autoFillBackground() and box.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Window).name() == "#e0e0e0"
+    assert r.ctr_combo.lineEdit().placeholderText() == "type the CTR number"       # no description: nothing to pick by
     from ctr_tools import po_view as PV
-    assert w._tbl.item(0, PV._C_DESC).background().color().name() == "#e0e0e0"          # greyed: not used for this kind
+    assert w._tbl.item(0, PV._C_DESC).background().color().name() == "#e0e0e0"
     assert w._tbl.item(0, PV._C_ACCOUNT).background().color().name() == "#e0e0e0"
     TP._pick(w, r, rec["row"])
     r.type_combo.setEditText("LIMIT")                                          # even if something is in the box ...
