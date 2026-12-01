@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout,
+    QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QToolButton, QVBoxLayout,
 )
 
 from ctr_tools.mr_lookup import MRError, find_pos, read_mr_ctrs
@@ -26,6 +26,22 @@ log = logging.getLogger(__name__)
 PRIMARY = "#1976D2"
 MUTED = "#757575"
 RED = "#C62828"
+
+_HELP_TEXT = (
+    "How the MR's own CTR is found\n\n"
+    "• The reader looks at the CTR number written on each page of the MR, next to \"Date of request\".\n"
+    "• The CTR on the page whose sheet name contains \"socar\" (the \"Socar-Cape\" page) is the MR's own: that page is "
+    "where the MR is written for the current CTR.\n"
+    "• If no visible sheet has \"socar\" in its name, the first CTR found on a visible page is taken.\n"
+    "• If no page has a CTR at all, a CTR number in the file name is used.\n\n"
+    "An MR often keeps pages of earlier requests (CH-… / NCH-…) that name other CTRs. Where they come from: the MR "
+    "template is a macro workbook (.xlsm) that carries a fixed set of pages, CH-1…CH-8 and NCH-1…NCH-8, and its macros "
+    "hide the ones that are not used as \"very hidden\" — Excel's Unhide list does not show such a page (only the "
+    "VBA editor does). Their CTR numbers are leftovers of older requests copied along with the template. Such pages "
+    "are marked \"(hidden)\" here and are never taken as the MR's own CTR.\n\n"
+    "Only the MR's own CTR is looked up by default. To show all of them, tick \"Also the other CTRs named on the pages\".\n\n"
+    "The weak point is the sheet name: an MR with no Socar-Cape page may give a stale page's CTR first — tick the box "
+    "and look at the others.")
 
 _HEADERS = ["CTR", "Tracker row", "Rev", "Currency", "PO", "Line", "Company", "PO value", "PO status", "MR page(s)"]
 (_C_CTR, _C_ROW, _C_REV, _C_CUR, _C_PO, _C_LINE, _C_COMPANY, _C_VALUE, _C_STATUS, _C_PAGES) = range(10)
@@ -90,6 +106,13 @@ class MRLookupWidget(QGroupBox):
         self._clear_btn.clicked.connect(self.clear)
         bar.addWidget(self._choose_btn)
         bar.addWidget(self._clear_btn)
+        self._help_btn = QToolButton()
+        self._help_btn.setText("ⓘ")
+        self._help_btn.setAutoRaise(True)
+        self._help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._help_btn.setToolTip(_HELP_TEXT)
+        self._help_btn.clicked.connect(lambda: QMessageBox.information(self, "How the MR's CTR is found", _HELP_TEXT))
+        bar.addWidget(self._help_btn)
         self._others_check = QCheckBox("Also the other CTRs named on the pages")
         self._others_check.setToolTip("An MR often keeps pages of earlier requests (CH-… / NCH-…) that name other CTRs. "
                                       "By default only the MR's own CTR (its Socar-Cape page) is looked up.")

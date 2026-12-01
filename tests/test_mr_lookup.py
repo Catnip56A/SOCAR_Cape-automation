@@ -107,3 +107,23 @@ def test_a_ctr_that_is_not_in_the_tracker_and_an_mr_without_a_ctr_say_so():
         V.QMessageBox.warning = old
     assert any("tracker workbook" in t for t in seen)
     w.deleteLater()
+
+
+def test_hidden_pages_are_marked_and_never_chosen_as_the_mr_own_ctr_and_the_info_button_explains():
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for sheet, ref, state in (("Notes", "CTR-21-026", "veryHidden"), ("Page 1", "CTR-26-100", "visible"),
+                              ("CH-2", "CTR-22-477", "hidden")):
+        ws = wb.create_sheet(sheet)
+        ws["B6"], ws["E6"] = "Date of request", ref
+        ws.sheet_state = state
+    f = H.SANDBOX / "mr_hidden.xlsx"
+    wb.save(f)
+    got = ML.read_mr_ctrs(f)
+    assert [c["ctr"] for c in got] == ["CTR-21-026", "CTR-26-100", "CTR-22-477"]
+    assert [c["primary"] for c in got] == [False, True, False]                 # a very hidden page is not the MR's own
+    assert got[0]["pages"] == ["Notes (hidden)"] and got[2]["pages"] == ["CH-2 (hidden)"]
+    from ctr_tools.mr_lookup_view import MRLookupWidget, _HELP_TEXT
+    w = MRLookupWidget(lambda: "")
+    assert w._help_btn.toolTip() == _HELP_TEXT and "Socar-Cape" in _HELP_TEXT and "Also the other CTRs" in _HELP_TEXT and "macro workbook" in _HELP_TEXT and "very hidden" in _HELP_TEXT
+    w.deleteLater()

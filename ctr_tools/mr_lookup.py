@@ -7,7 +7,8 @@ holds the purchase orders of that CTR. This module has no Qt:
   read_mr_ctrs(path)       the CTR number(s) an MR file names — the number written next to "Date of request" on each page
                            (the same reading the MR vs CTR Comparator uses); the file name is the fallback. An MR also
                            carries pages left over from earlier requests (CH-… / NCH-…) that name other CTRs: the MR's
-                           own CTR is the one on its "Socar-Cape" page (else the first found) and is marked "primary".
+                           own CTR is the one on its "Socar-Cape" page (else the first found on a visible page) and is
+                           marked "primary". Hidden / very hidden pages are marked "(hidden)".
   find_pos(ctr, rows)      the tracker rows of that CTR (any revision, any currency), each with its PO — rows as read
                            by tracker_fast.read_tracker_rows. Read only: nothing is written anywhere.
 """
@@ -37,6 +38,7 @@ def read_mr_ctrs(path: str | Path) -> list[dict]:
     if not path.is_file():
         raise MRError(f"{path.name} was not found.")
     found: dict[str, list[str]] = {}
+    hidden_pages: set[str] = set()
     try:
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     except Exception as exc:
@@ -46,11 +48,18 @@ def read_mr_ctrs(path: str | Path) -> list[dict]:
             ref = _ref_of_ws(ws)
             if ref:
                 found.setdefault(ref, []).append(ws.title)
+                if getattr(ws, "sheet_state", "visible") != "visible":
+                    hidden_pages.add(ws.title)       # "hidden", or "veryHidden" (Excel's Unhide list does not show it)
     finally:
         wb.close()
     if found:
-        primary = next((ref for ref, pages in found.items() if any("socar" in p.lower() for p in pages)), next(iter(found)))
-        return [{"ctr": ref, "pages": pages, "source": "pages", "primary": ref == primary} for ref, pages in found.items()]
+        def visible(pages):
+            return [p for p in pages if p not in hidden_pages]
+        # the MR's own CTR: the Socar-Cape page, else the first CTR on a visible page, else the first found
+        primary = next((ref for ref, pages in found.items() if any("socar" in p.lower() for p in visible(pages))),
+                       next((ref for ref, pages in found.items() if visible(pages)), next(iter(found))))
+        return [{"ctr": ref, "pages": [p + (" (hidden)" if p in hidden_pages else "") for p in pages],
+                 "source": "pages", "primary": ref == primary} for ref, pages in found.items()]
     ref = find_ctr_ref([path.name])
     if ref:
         return [{"ctr": ref, "pages": [], "source": "file name", "primary": True}]
