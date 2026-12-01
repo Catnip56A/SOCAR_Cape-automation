@@ -50,6 +50,11 @@ class POItem:
     delivery:         date | None = None
     delivery_to:      date | None = None      # the "TO" date of "Delivery Date: 23-DEC-2025 TO 31-DEC-2026" (PO Valid to)
     amount:           float | None = None
+    quantity:         float | None = None     # the item row "168.000 HR 53.20 8,937.60": quantity, UoM, unit price
+    uom:              str = ""
+    unit_price:       float | None = None
+    vendor_part_no:   str = ""                # "Vendor Part No:" and "Part No Extension:" (Standard POs; the pricebook key)
+    part_no_ext:      str = ""
     ctr_ref:          str = ""                # a CTR number written in the PO (CDC: "QUOTE#CTR-25-437") — a suggestion
 
 
@@ -409,6 +414,21 @@ def parse_po_text(text: str, path: str = "", kind: str | None = None) -> POData:
                 field_lines.append(ln)
         # the description line may carry quantity/prices at its end when the PO has them; keep the words only
         item.description = re.sub(r"\s+", " ", " ".join(desc_parts)).strip()
+        # the quantity row of a Standard PO item ("216.000 HR 55.51 11,990.16"); a page break can put it between a label
+        # and its value ("Vendor Part No:" / the row / "1.18"), so it is taken out before the labels are read
+        qty_re = re.compile(r"^\s*([\d,]*\d(?:\.\d+)?)\s+([A-Za-z]{1,5})\s+([\d,]*\d\.\d{2,})\s+([\d,]*\d\.\d{2})\s*$")
+        text_rest = []
+        for ln in chunk:
+            qm = qty_re.match(ln)
+            if qm and item.uom == "":
+                item.quantity, item.uom, item.unit_price = _money(qm.group(1)), qm.group(2).upper(), _money(qm.group(3))
+            else:
+                text_rest.append(ln)
+        rest = "\n".join(text_rest)
+        mv = re.search(r"Vendor Part No:\s*(?!Part No Extension|Pricebook)([^\s|]+)", rest)
+        me = re.search(r"Part No Extension:\s*(?!Pricebook)([^\s|]+)", rest)
+        item.vendor_part_no = mv.group(1) if mv else ""
+        item.part_no_ext = me.group(1) if me else ""
         joined = "\n".join(field_lines)
 
         def field_value(label: str, stops: list[str]) -> str:

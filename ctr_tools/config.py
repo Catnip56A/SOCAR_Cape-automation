@@ -440,6 +440,11 @@ _DEFAULTS: dict = {
         "closed_phrase": "THIS PO HAS BEEN CLOSED - ALL REQUIREMENTS HAVE BEEN FULFILLED",
         "closed_match":  88,
         # PD&MS purchase orders (one PO = one CTR; the PO number is this prefix + the printed Order No, zeros kept)
+        # Standard POs are checked against the uploaded pricebook (ctr_tools/pricebook.py): a PO's UoM names mapped to
+        # the pricebook's (HR is HUR there), the description similarity (%) that counts as the same, the price tolerance.
+        "pricebook_uom_aliases":   {"HR": "HUR", "HRS": "HUR", "HOUR": "HUR", "HOURS": "HUR", "H": "HUR", "DAYS": "DAY", "D": "DAY", "EACH": "EA", "PC": "EA", "PCS": "EA", "PIECE": "EA", "MONTH": "MON", "MTH": "MON", "WEEK": "WEE", "WK": "WEE", "KGS": "KG", "LTR": "L", "LT": "L", "TON": "TNE", "M2": "MTK", "M3": "MTQ"},
+        "pricebook_desc_min":      90,
+        "pricebook_price_tolerance": 0.005,
         "pdms_po_prefix":   "PO-",
         "pdms_currencies":  {"MANATS": "AZN", "MANAT": "AZN", "DOLLARS": "USD", "US DOLLARS": "USD", "EUROS": "EUR"},
         "label_po_number":   "Purchase Order No:",

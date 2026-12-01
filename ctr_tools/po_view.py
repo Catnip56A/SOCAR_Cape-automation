@@ -32,6 +32,7 @@ from ctr_tools.po import (
     short_company, suggest_rows,
 )
 from ctr_tools.config import CFG
+from ctr_tools.pricebook import Pricebook, PricebookError, check_item, read_pricebook
 from ctr_tools.tasks import TASKS
 from ctr_tools.tracker_fast import read_tracker_rows, write_pos_fast
 from ctr_tools.window import _group_css, _make_table
@@ -405,6 +406,7 @@ class POSectionWidget(QGroupBox):
         self._rows_worker: _RowsWorker | None = None
         self._write_worker: _PoWriteWorker | None = None
         self._types = self._load_types()
+        self._pricebooks: dict[str, Pricebook] = {}      # pricebook number -> pricebook (global: checks every Standard PO)
         self._accepted: dict[str, int] = {}       # PO number -> the PO status choice the user accepted after reading
 
         lay = QVBoxLayout(self)
@@ -432,6 +434,13 @@ class POSectionWidget(QGroupBox):
             lambda _=None: self._settings().setValue("ctr_tracker/po_kind", self._kind_combo.currentData() or ""))
         self._load_btn = QPushButton("Load PO file(s)…")
         self._load_btn.clicked.connect(self._choose_files)
+        self._pb_btn = QPushButton("Pricebook…")
+        self._pb_btn.setToolTip("Upload the pricebook file(s) (4410030127 …). They are global: every Standard PO is "
+                                "checked against the one with its Pricebook # — unit price, UoM, Part No Extension / "
+                                "Vendor Part No (to find the line) and the description. The files are remembered.")
+        self._pb_btn.clicked.connect(self._choose_pricebooks)
+        self._pb_label = QLabel("")
+        self._pb_label.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
         self._types_btn = QPushButton("Type of PO suggestions…")
         self._types_btn.clicked.connect(self._edit_types)
         self._clear_btn = QPushButton("Clear")
@@ -439,6 +448,8 @@ class POSectionWidget(QGroupBox):
         bar.addWidget(QLabel("Type of PO:"))
         bar.addWidget(self._kind_combo)
         bar.addWidget(self._load_btn)
+        bar.addWidget(self._pb_btn)
+        bar.addWidget(self._pb_label)
         bar.addWidget(self._types_btn)
         bar.addWidget(self._clear_btn)
         bar.addStretch(1)
@@ -477,6 +488,7 @@ class POSectionWidget(QGroupBox):
         """)
         self._write_btn.clicked.connect(self._write)
         lay.addWidget(self._write_btn)
+        self._restore_pricebooks()
 
     # ── read-only views of the state, for the Inspector (F12) ───────────────
 
@@ -577,6 +589,48 @@ class POSectionWidget(QGroupBox):
         self._tbl.setRowCount(0)
         self._status.setText("")
         self._write_btn.setEnabled(False)
+
+    # ── the pricebooks (global) ─────────────────────────────────────────────
+
+    def _choose_pricebooks(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose pricebook file(s)", "", "Pricebooks (*.xlsx *.xlsm)")
+        if paths:
+            self.load_pricebooks(paths)
+
+    def load_pricebooks(self, paths: list[str], remember: bool = True) -> list[str]:
+        """Read the pricebooks (replacing the ones loaded); returns the error messages. Remembered for next time."""
+        books, errors = {}, []
+        for p in paths:
+            try:
+                pb = read_pricebook(p)
+                books[pb.number] = pb
+            except PricebookError as exc:
+                errors.append(str(exc))
+        if books:
+            self._pricebooks = books
+            if remember:
+                self._settings().setValue("ctr_tracker/pricebooks", json.dumps([pb.path for pb in books.values()]))
+            log.info("Pricebooks loaded: %s", ", ".join(f"{n} {b.currency}" for n, b in books.items()))
+        self._refresh_pricebook_label()
+        for r in self._rows:
+            self._refresh_note(r)
+        if errors:
+            QMessageBox.warning(self, "Pricebook", "\n".join(errors))
+        return errors
+
+    def _restore_pricebooks(self) -> None:
+        try:
+            paths = [p for p in json.loads(str(self._settings().value("ctr_tracker/pricebooks", "[]") or "[]")) if Path(p).is_file()]
+        except (ValueError, TypeError):
+            paths = []
+        if paths:
+            self.load_pricebooks(paths, remember=False)
+        else:
+            self._refresh_pricebook_label()
+
+    def _refresh_pricebook_label(self) -> None:
+        self._pb_label.setText("Pricebooks: " + ", ".join(f"{n} ({b.currency})" for n, b in self._pricebooks.items())
+                               if self._pricebooks else "No pricebook loaded")
 
     def _choose_files(self) -> None:
         if not self._kind_combo.currentData():
@@ -1036,6 +1090,14 @@ class POSectionWidget(QGroupBox):
             row = rec["row"]
             if sum(1 for o in self._rows if self._chosen_row(o) == row) > 1:
                 warn.append(f"Another item points at row {row} too.")
+        if r.po.kind == "standard":
+            res = self._pricebook_check(r)
+            warn += res.issues
+            if res.status == "ok":
+                info.append(f"Pricebook check OK (description {res.desc_score:.0f} % alike)." if res.desc_score is not None
+                            else "Pricebook check OK.")
+            elif res.status == "no_part":
+                info.append("No part numbers: not a catalogue item, not checked against the pricebook.")
         if r.po.kind in SAP_KINDS and r.ctr_pricebook and pricebook_differs(r.item.pricebook, r.ctr_pricebook):
             warn.append(f"Pricebook differs: PO {r.item.pricebook}, CTR {r.ctr_pricebook}.")
         if not r.company_edit.text().strip():
@@ -1048,6 +1110,9 @@ class POSectionWidget(QGroupBox):
             info.append(f"Revision {r.po.revision} of the PO — the same PO number, so a different value already in the "
                         "tracker is asked about when you write.")
         return warn, info
+
+    def _pricebook_check(self, r: _PORow):
+        return check_item(r.item, r.po.currency, self._pricebooks)
 
     def reminders(self, r: _PORow) -> list[str]:
         """Things to look at before writing — shown in yellow, never blocking."""
@@ -1083,7 +1148,12 @@ class POSectionWidget(QGroupBox):
                  + [f'<span style="color:{YELLOW}">{x}</span>' for x in self.reminders(r)]
                  + [f'<span style="color:{MUTED}">{i}</span>' for i in info])
         r.note.setText("<br>".join(parts))
-        r.note.setToolTip(r.note.text())
+        tip = r.note.text()
+        if r.po.kind == "standard":
+            res = self._pricebook_check(r)
+            if res.details:
+                tip += "<hr><b>Pricebook check</b><br>" + "<br>".join(res.details)
+        r.note.setToolTip(tip)
         # the whole note is shown in its cell: the row grows with the wrapped text (the table scrolls, the window
         # does not get taller)
         try:
