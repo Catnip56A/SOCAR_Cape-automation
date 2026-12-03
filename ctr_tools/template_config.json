@@ -275,6 +275,9 @@
     "default_types":     ["CONTRACT", "LIMIT", "LIMIT/FIX", "STANDARD", "STANDARD/FIX"]
   },
 
+  "mr_po_check": {
+    "po_cell": "E3"
+  },
   "ctr_tracker_po_companies": {
     "AZERBAIJAN INTERNATIONAL OPERATING CO.":   "AIOC",
     "BP EXPLORATION (SHAH DENIZ)":               "BPSD",

@@ -35,6 +35,8 @@ import ctr_tools.desc_renames as _renames
 import ctr_tools.presets as _presets
 import ctr_tools.source_choices as _choices
 import ctr_tools.stockcode_types as _types
+from common import last_dir as _last_dir
+from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from comparator import column_keywords as _kw
 from common.keywords_view import KeywordsDialog
 from stats import stats_view as _sv
@@ -564,12 +566,12 @@ class SettingsDialog(QDialog):
     SettingsTab, in an ordinary (non-modal) window, so the rest of the app
     stays usable while it is open."""
 
-    def __init__(self, ctr_gen, parent=None):
+    def __init__(self, ctr_gen, parent=None, tracker=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setModal(False)
         self.resize(640, 560)
-        self.tab = SettingsTab(ctr_gen)
+        self.tab = SettingsTab(ctr_gen, tracker=tracker)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -598,11 +600,23 @@ class _CurrencyListWorker(QThread):
 
 
 class SettingsTab(QWidget):
+    # (key, title, kind, hint): the files / folders the app remembers besides SAGE, output and statistics. A key of the
+    # CTR Generator tab's boxes (window.CTRGeneratorWidget._path_edits) or "tracker" (the CTR Tracker tab's workbook).
+    _REMEMBERED = [
+        ("azn_template", "AZN CTR template", "file", "The AZN template the CTR Generator fills."),
+        ("usd_template", "USD CTR template", "file", "The USD template the CTR Generator fills."),
+        ("azn_pricebook", "AZN pricebook", "file", "The AZN pricebook the CTR Generator prices from."),
+        ("usd_pricebook", "USD pricebook", "file", "The USD pricebook the CTR Generator prices from."),
+        ("combined_db", "Combined DB", "file", "The Combined DB file the CTR Request is read from."),
+        ("word_proposal_templates", "Word proposal templates folder", "dir", "The folder of the Word proposal templates."),
+        ("tracker", "CTR Tracker workbook", "file", "The tracker file of the CTR Tracker tab; the MR vs CTR PO check reads it too."),
+    ]
     keywords_changed = Signal()           # the Column keywords (words or rows) were saved, merged, imported, reset or restored
 
-    def __init__(self, ctr_gen, parent=None):
+    def __init__(self, ctr_gen, parent=None, tracker=None):
         super().__init__(parent)
         self._gen = ctr_gen
+        self._tracker = tracker                      # the CTR Tracker tab (its workbook path), None in tests
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(12)
@@ -624,6 +638,17 @@ class SettingsTab(QWidget):
             g, "Statistics save folder", "Where “Save statistics (Excel)” saves. It is shown before every "
             "save, so you can still change it there.", self._pick_stats, self._forget_stats,
             clear_text="Forget")
+        # every other file / folder the app remembers (the boxes of the CTR Generator tab and the CTR Tracker tab)
+        self._remembered: dict[str, QLineEdit] = {}
+        for key, title, kind, hint in self._REMEMBERED:
+            self._remembered[key] = self._path_row(
+                g, title, hint, lambda _=False, k=key, t=title, kd=kind: self._pick_remembered(k, t, kd),
+                lambda k=key: self._clear_remembered(k), clear_text="Clear")
+        self._last_dirs_edit = self._path_row(
+            g, "Last-used folders", "The folder each file window opens in (the MR vs CTR file pickers, MR lookup, "
+            "pricebooks, purchase orders, keywords, renames …).", self._show_last_dirs, self._forget_last_dirs,
+            clear_text="Forget all")
+        self._last_dirs_edit.setPlaceholderText("(none remembered)")
         lay.addWidget(grp)
 
         # ── Saved lists ──────────────────────────────────────────────────────
@@ -859,6 +884,10 @@ class SettingsTab(QWidget):
         self._sage_edit.setText(self._gen.sage_path())
         self._out_edit.setText(self._gen.output_dir())
         self._stats_edit.setText(self._gen.stats_save_dir())
+        for key, edit in self._remembered.items():
+            edit.setText(self._remembered_text(key))
+        n = len(_last_dir.all_dirs())
+        self._last_dirs_edit.setText(f"{n} folder(s) remembered" if n else "")
         c = self._gen.saved_data_counts()
         self._counts["aliases"].setText(f"{c['aliases']} saved")
         self._counts["renames"].setText(f"{c['renames']} saved")
@@ -977,6 +1006,48 @@ class SettingsTab(QWidget):
         if d:
             self._gen.set_stats_save_dir(d)
             self.refresh()
+
+    def _remembered_text(self, key: str) -> str:
+        if key == "tracker":
+            return self._tracker._tracker_edit.text().strip() if self._tracker is not None else ""
+        edits = self._gen._path_edits() if hasattr(self._gen, "_path_edits") else {}      # a stand-in generator has none
+        edit = edits.get(key)
+        return edit.text().strip() if edit is not None else ""
+
+    def _set_remembered(self, key: str, text: str) -> None:
+        if key == "tracker":
+            if self._tracker is not None:
+                self._tracker._tracker_edit.setText(text)
+                self._tracker.save_settings()
+            return
+        self._gen._unavailable_paths = {k: v for k, v in getattr(self._gen, "_unavailable_paths", {}).items() if k != key}
+        self._gen._path_edits()[key].setText(text)
+        self._gen.save_settings()
+
+    def _pick_remembered(self, key: str, title: str, kind: str) -> None:
+        cur = self._remembered_text(key)
+        if kind == "dir":
+            p = QFileDialog.getExistingDirectory(self, title, cur)
+        else:
+            p, _ = QFileDialog.getOpenFileName(self, title, cur or _start_dir("settings"),
+                                               "Excel / Word (*.xlsx *.xlsm *.xls *.docx);;All files (*)")
+        if p:
+            _remember_dir("settings", p)
+            self._set_remembered(key, p)
+            self.refresh()
+
+    def _clear_remembered(self, key: str) -> None:
+        self._set_remembered(key, "")
+        self.refresh()
+
+    def _show_last_dirs(self) -> None:
+        d = _last_dir.all_dirs()
+        QMessageBox.information(self, "Last-used folders", "\n".join(f"{k}:  {v}" for k, v in sorted(d.items()))
+                                or "No folder is remembered yet.")
+
+    def _forget_last_dirs(self) -> None:
+        _last_dir.forget_all()
+        self.refresh()
 
     def _forget_stats(self):
         self._gen.set_stats_save_dir("")
@@ -1304,9 +1375,10 @@ class SettingsTab(QWidget):
             self._keywords_done()
 
     def _import_keywords(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import column keywords", "", "JSON (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "Import column keywords", _start_dir("keywords"), "JSON (*.json)")
         if not path:
             return
+        _remember_dir("keywords", path)
         try:
             cfg = _kw.import_from(Path(path))
         except ValueError as exc:
@@ -1328,9 +1400,10 @@ class SettingsTab(QWidget):
             self._keywords_done()
 
     def _export_keywords(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export column keywords", "column_keywords.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export column keywords", str(Path(_start_dir("keywords")) / "column_keywords.json") if _start_dir("keywords") else "column_keywords.json", "JSON (*.json)")
         if not path:
             return
+        _remember_dir("keywords", path)
         try:
             _kw.export_to(Path(path))
         except OSError as exc:

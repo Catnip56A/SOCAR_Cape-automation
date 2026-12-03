@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from comparator import column_keywords as CK
 
 log = logging.getLogger(__name__)
@@ -264,9 +265,10 @@ class KeywordsDialog(QDialog):
         return self._result
 
     def _export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export column keywords", "column_keywords.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export column keywords", str(Path(_start_dir("keywords")) / "column_keywords.json") if _start_dir("keywords") else "column_keywords.json", "JSON (*.json)")
         if not path:
             return
+        _remember_dir("keywords", path)
         try:
             CK.export_to(Path(path), self.collected())
         except OSError as exc:
@@ -275,9 +277,10 @@ class KeywordsDialog(QDialog):
         QMessageBox.information(self, "Exported", f"Written to {path}.")
 
     def _import(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import column keywords", "", "JSON (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "Import column keywords", _start_dir("keywords"), "JSON (*.json)")
         if not path:
             return
+        _remember_dir("keywords", path)
         try:
             cfg = CK.import_from(Path(path))
         except ValueError as exc:
@@ -288,9 +291,10 @@ class KeywordsDialog(QDialog):
                                                   "or Cancel to leave your settings as they were.")
 
     def _test(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Test on a file", "", "Excel files (*.xlsx *.xlsm *.xls)")
+        path, _ = QFileDialog.getOpenFileName(self, "Test on a file", _start_dir("keywords_test"), "Excel files (*.xlsx *.xlsm *.xls)")
         if not path:
             return
+        _remember_dir("keywords_test", path)
         from comparator.sheet_parser import parse_workbook
         cfg = self.collected()
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)

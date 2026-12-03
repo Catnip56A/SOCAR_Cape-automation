@@ -36,7 +36,7 @@ See [USER_GUIDE.md](USER_GUIDE.md) for full step-by-step usage of all three tool
 - A **Go to value** button (next / pick from a list) for missing values and Stock Codes not in SAGE, and **Ctrl+F** find in every table
 - Remembers manual corrections ("Saved Renames") so the same CTR Request description matches automatically next time
 - Fills the AZN and USD CTR templates with all rows, totals, and header fields, and exports each to PDF via LibreOffice (a Word proposal's PDF is made by Word when it is installed, else by LibreOffice)
-- A **Settings** window (gear button at the left of the tab bar) for the remembered SAGE path, folders and saved aliases / renames / presets (each list can be reset, with a backup copy)
+- A **Settings** window (gear button at the left of the tab bar) for every remembered file and folder (SAGE, templates, pricebooks, Combined DB, tracker workbook, last-used dialog folders) and saved aliases / renames / presets (each list can be reset, with a backup copy)
 - Presets for recurring project field combinations (client, location, scope, revision, job ref, output folder)
 - **Formulas** in every number cell and box (`=25/12`, `=(5+1.5)*2`): the cell shows the result, keeps the formula for editing, and a hover text says what the number means
 - **Reload all** and **Ctrl+Shift picks**: read the CTR Request file again for a whole table or for the rows × columns you picked (your edits are replaced after a question)
@@ -50,6 +50,7 @@ See [USER_GUIDE.md](USER_GUIDE.md) for full step-by-step usage of all three tool
 - **Purchase orders**: loads SAP PO PDFs, you pick the CTR each item belongs to (starred suggestions from the item's description, by a CTR number or by typing; the description is already in the box) and the PO number, line, company short name, account assignment, delivery date, PO value and Type of PO are written into that row; a PO that says it has been closed (RapidFuzz on the printed sentence, with a question when only something similar is found and a warning plus a manual box when nothing is found) sets PO Status (W) to CLOSED on every tracker row of that PO; PD&MS and CDC orders are read as one item (PD&MS: PO- number, Order Required By, TOTAL NET; CDC: PO/yy-nnnn, PO creation, total order value) with the unused columns greyed out; existing different values are asked; a pricebook that differs from the CTR's is a red warning
 - **Pricebook check**: Standard POs are checked against the uploaded pricebook(s) (unit price, UoM, currency, description with its similarity %)
 - **MR lookup**: choose an MR file; the app reads the CTR it names and lists the tracker rows (POs) of that CTR (read only)
+- **PO check in the MR vs CTR Comparator**: each ticked MR sheet shows ✔ / ✖ / ? (and ⚠ for a closed PO) — its PO cell (E3, configurable) against the tracker rows of its CTR
 - Cost breakdown in USD whatever the CTR's currency (AZN figures converted at the tracker's rate); scaffold (equipment and consumables) in its own column; the CTR's own consumables mark-up (editable); the figures of an earlier CTR are cleared from the row it is written into
 - Companies with one fixed Project Code are edited in Settings
 - Optional timestamped backup of the tracker workbook before every write

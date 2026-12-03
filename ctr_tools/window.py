@@ -41,6 +41,7 @@ from datetime import date as _date, datetime as _datetime
 from pathlib import Path
 
 import pandas as pd
+from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from ctr_tools import __version__ as _VERSION
 from common.formula_widgets import FormulaDoubleSpinBox, install_formula_edit
 from common.formula import FormulaError, evaluate as evaluate_formula, format_number, is_formula, to_excel
@@ -1683,10 +1684,11 @@ class AliasManagerDialog(QDialog):
 
     def _export_aliases(self):
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export Renames", "ctr_renames.json", "JSON files (*.json)"
+            self, "Export Renames", str(Path(_start_dir("renames")) / "ctr_renames.json") if _start_dir("renames") else "ctr_renames.json", "JSON files (*.json)"
         )
         if not path:
             return
+        _remember_dir("renames", path)
         try:
             Path(path).write_text(
                 json.dumps({"match_by": self._aliases, "description": self._desc_renames},
@@ -1700,10 +1702,11 @@ class AliasManagerDialog(QDialog):
 
     def _import_aliases(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import Renames", "", "JSON files (*.json)"
+            self, "Import Renames", _start_dir("renames"), "JSON files (*.json)"
         )
         if not path:
             return
+        _remember_dir("renames", path)
         try:
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
         except (ValueError, OSError) as e:
@@ -6793,8 +6796,9 @@ class CTRGeneratorWidget(QWidget):
     # ── Output folder ─────────────────────────────────────────────────────────
 
     def _browse_output(self):
-        path = QFileDialog.getExistingDirectory(self, "Select output folder")
+        path = QFileDialog.getExistingDirectory(self, "Select output folder", _start_dir("output_folder"))
         if path:
+            _remember_dir("output_folder", path)
             self._out_dir_edit.setText(path)
 
     # ── Generate ──────────────────────────────────────────────────────────────

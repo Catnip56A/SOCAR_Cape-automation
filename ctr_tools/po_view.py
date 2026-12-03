@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QListWidget, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from ctr_tools.po import (
     PO_KINDS, SAP_KINDS, POData, POError, POItem, WordIndex, ctr_base, is_number_query, pricebook_differs, read_ctr_file_info, read_po,
     short_company, suggest_rows,
@@ -593,8 +594,9 @@ class POSectionWidget(QGroupBox):
     # ── the pricebooks (global) ─────────────────────────────────────────────
 
     def _choose_pricebooks(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Choose pricebook file(s)", "", "Pricebooks (*.xlsx *.xlsm)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose pricebook file(s)", _start_dir("pricebooks"), "Pricebooks (*.xlsx *.xlsm)")
         if paths:
+            _remember_dir("pricebooks", paths)
             self.load_pricebooks(paths)
 
     def load_pricebooks(self, paths: list[str], remember: bool = True) -> list[str]:
@@ -636,8 +638,9 @@ class POSectionWidget(QGroupBox):
         if not self._kind_combo.currentData():
             QMessageBox.information(self, "Purchase orders", "Choose the type of PO first (BP, Standard, PD&MS or CDC).")
             return
-        paths, _ = QFileDialog.getOpenFileNames(self, "Choose purchase order file(s)", "", "Purchase orders (*.pdf *.PDF)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose purchase order file(s)", _start_dir("purchase_orders"), "Purchase orders (*.pdf *.PDF)")
         if paths:
+            _remember_dir("purchase_orders", paths)
             self.load_files(paths)
 
     def load_files(self, paths: list[str], kind: str | None = None) -> None:
@@ -1052,8 +1055,9 @@ class POSectionWidget(QGroupBox):
                 self._refresh_note(other)     # a double choice shows on both
 
     def _choose_ctr_file(self, r: _PORow) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Choose the CTR file", "", "Excel (*.xlsx *.xlsm *.xls)")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose the CTR file", _start_dir("po_ctr_file"), "Excel (*.xlsx *.xlsm *.xls)")
         if path:
+            _remember_dir("po_ctr_file", path)
             self._read_pricebook(r, path)
             self._refresh_note(r)
 

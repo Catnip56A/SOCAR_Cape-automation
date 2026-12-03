@@ -460,6 +460,12 @@ _DEFAULTS: dict = {
         "default_types":     ["CONTRACT", "LIMIT", "LIMIT/FIX", "STANDARD", "STANDARD/FIX"],   # first Type of PO suggestions
     },
 
+    # MR vs CTR Comparator: the PO check in front of each ticked MR sheet (compared with the CTR Tracker through the
+    # MR lookup). "po_cell" is the cell of the MR page that holds the PO number (then the PO title, after spaces).
+    "mr_po_check": {
+        "po_cell": "E3",
+    },
+
     # PO company (as printed on the PO) -> the short name the tracker's Company column uses. Matched ignoring
     # capitals and a trailing LIMITED / LTD. Edited in Settings.
     "ctr_tracker_po_companies": {

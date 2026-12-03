@@ -1,6 +1,6 @@
 # SOCAR Cape Automation — User Guide
 
-This guide describes **version 1.0.28** of the app. One window, three tools on tabs, plus Settings and the Inspector:
+This guide describes **version 1.0.29** of the app. One window, three tools on tabs, plus Settings and the Inspector:
 
 | Tab | What it is for | Guide |
 |---|---|---|
@@ -81,6 +81,8 @@ Each detected table appears as a **checkbox item** in the table list. Tables are
 Below the checklist is a **live preview** of the data that will be used (the combined rows from all checked tables). This updates automatically as you check or uncheck items.
 
 ---
+
+**PO check of the ticked MR sheets.** Each **ticked** MR sheet gets a mark in front of it: the PO written in the sheet's PO cell (**E3** by default: the PO number, then the PO title; `4301489488-7-8` means PO 4301489488, lines 7 and 8) is looked up in the **CTR Tracker** — the tracker rows of the CTR *that sheet* names, the same lookup as MR Lookup on the CTR Tracker tab. **✔** (green): the PO is there and so is every line named. **✖** (red): the PO is not on that CTR, or a named line is not. **?** (yellow, bold): nothing to compare — the cell is empty, the sheet names no CTR, the tracker file is not set, or the cell names no line while the tracker has lines. **⚠** after the mark: the PO is CLOSED in the tracker's PO Status column. Hover the mark for what is right and wrong. Leading zeros and the PD&MS `PO-` prefix are ignored. The tracker file is the one chosen on the CTR Tracker tab; it is read in the background (a few seconds) and again when it changes. The cell is the setting `mr_po_check.po_cell` in `template_config.json`. The cell is saved with a comparison; a comparison saved before 1.0.29 shows **?** with a tooltip saying so, until the MR file is added again.
 
 **Parse notes.** The app never drops a CTR line without saying so. A table whose label shows **⚠ n note(s)** (yellow) may have lines that were *not* compared — hover it for the details; **ⓘ lines skipped** means only lines that cannot be compared (a totals row, a line without a Description or Quantity) were left out, which is normal. A **line without a Stock Code** — a forklift, a truck, a minibus — is kept when it has a Description and a Quantity, and is compared **by Description** (see *Match by*); it is not part of the cost statistics, which need a Stock Code. A Stock Code column that has no header in the CTR is found by its content and reported. An **MR page that names another CTR** than the loaded one (for example a stale *NCH-1* page left over from an earlier request) shows **⚠ other CTR** in Step 2 with both numbers in its tooltip, and a hint to use the *Socar-Cape* sheet when that one matches; it stays ticked — you decide. A file that was read but is **faulty** (for example no Quantity or Description column is recognised) is reported in a **“Problems found in the files”** window when you browse it, and its entry in Step 1 turns red with a ⚠ — hover it for the list. The saved Excel report has a **Parse Notes** sheet with the same messages.
 
@@ -704,6 +706,7 @@ Output file names follow the pattern:
 The **⚙ gear button** at the left end of the tab bar (same row as the tabs) opens the **Settings window** — one place for what the app remembers between runs:
 
 - **SAGE Export** — the path used by both the CTR Generator and the MR vs CTR statistics (changing it here changes it there).
+- **Other files and folders** — the AZN / USD CTR templates, the AZN / USD pricebooks, the Combined DB, the Word proposal templates folder and the CTR Tracker workbook: each shows its path with **Change…** and **Clear** (the same box on its own tab changes with it). **Last-used folders** lists where each file window opens (**Forget all** empties it).
 - **Default output folder** — where the CTR Generator saves generated CTRs.
 - **Statistics save folder** — where *Save statistics (Excel)* saves. It is still shown before every save; **Forget** makes the next save ask for a folder again.
 - **Statistics defaults** — which view the statistics start in (**Document costs** or **Document price**), whether **Include scaffold** is ticked (off by default) and whether **With markup** is ticked (on by default). They set where the toggles start; you can still change them in the statistics at any time.

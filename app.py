@@ -36,6 +36,7 @@ if sys.platform.startswith("linux"):
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 sys.path.insert(0, str(Path(__file__).parent))
+from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from comparator.proposal_parser import parse_proposal
 from comparator.sheet_parser import is_cover_sheet, parse_workbook
 from comparator import doc_filter
@@ -59,6 +60,9 @@ from ctr_tools.window import CTRGeneratorWidget, _file_picker_row, file_stamp, s
 from ctr_tools.tasks import TASKS, Job
 from ctr_tools.inspector import InspectorDock
 from ctr_tools.tracker_window import CTRTrackerWidget
+from ctr_tools.mr_lookup import check_mr_po
+from ctr_tools.tracker_fast import read_tracker_rows
+from ctr_tools.config import CFG as _CFG
 
 log = logging.getLogger(__name__)
 
@@ -985,6 +989,23 @@ class ParseWorker(QThread):
 # Main window
 # ─────────────────────────────────────────────────────────────────────────────
 
+class TrackerRowsWorker(QThread):
+    """Reads the CTR Tracker's rows (about 3 s on the real tracker) off the UI thread, for the MR sheets' PO check."""
+    done  = Signal(str, object)      # tracker path, rows
+    error = Signal(str, str)         # tracker path, message
+
+    def __init__(self, path: str, parent=None):
+        super().__init__(parent)
+        self._path = path
+
+    def run(self):
+        try:
+            self.done.emit(self._path, read_tracker_rows(self._path))
+        except Exception as exc:
+            log.exception("PO check: the tracker could not be read")
+            self.error.emit(self._path, str(exc))
+
+
 class StampWorker(QThread):
     """Reads the modified time / size of the added files off the UI thread: a network share or an offline
     OneDrive folder can make a plain stat() block for seconds each time the window gets focus."""
@@ -1738,11 +1759,15 @@ class MainWindow(QMainWindow):
         self._ctr_tracker = CTRTrackerWidget(parent=self)
         self._main_tabs.addTab(self._ctr_tracker, "CTR Tracker")
         self._ctr_tracker.restore_settings()
+        # the PO check of the MR sheets follows the tracker file: a new path (typed or browsed), and a changed file
+        # when the user comes back to a tab, are read again
+        self._ctr_tracker._tracker_edit.textChanged.connect(lambda _=None: self._update_po_marks())
+        self._main_tabs.currentChanged.connect(lambda _=None: self._update_po_marks())
 
         # ── Settings: gear button at the left end of the tab bar ────────────
         # Opens the Settings window (not a tab). A corner widget sits in the
         # tab bar's own row, so it lines up with the tabs.
-        self._settings_dlg = SettingsDialog(self._ctr_gen, self)
+        self._settings_dlg = SettingsDialog(self._ctr_gen, self, tracker=self._ctr_tracker)
         self._settings_tab = self._settings_dlg.tab
         self._settings_tab.keywords_changed.connect(self._on_keywords_changed)
         self._gear_btn = QToolButton()
@@ -1828,9 +1853,10 @@ class MainWindow(QMainWindow):
             title, flt = "Select CTR or proposal files", "CTR / proposal (*.xlsx *.xls *.xlsm *.docx)"
         else:
             title, flt = f"Select {side.upper()} files", "Excel files (*.xlsx *.xls *.xlsm)"
-        paths, _ = QFileDialog.getOpenFileNames(self, title, "", flt)
+        paths, _ = QFileDialog.getOpenFileNames(self, title, _start_dir(f"comparator_{side}"), flt)
         if not paths:
             return
+        _remember_dir(f"comparator_{side}", paths)
         if self._reload_pending:
             self._set_status("Wait for the files to finish reloading, then add files.")
             return
@@ -2148,6 +2174,15 @@ class MainWindow(QMainWindow):
             cb.toggled.connect(lambda _: self._on_table_sel_changed())
             row_l.addWidget(cb, 1)
 
+            if side == "mr" and t is not None:
+                mark = QLabel("")                        # ✔ / ✖ / ? of the PO check (_update_po_marks) — only while ticked
+                mark.setMinimumWidth(34)
+                mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                f = mark.font(); f.setBold(True); mark.setFont(f)
+                row_l.addWidget(mark)
+                row_w._po_mark = mark
+                row_w._po_table = t
+
             if t is not None:
                 remove_btn = QPushButton("✕")
                 remove_btn.setFixedSize(20, 20)
@@ -2190,6 +2225,7 @@ class MainWindow(QMainWindow):
                 _add_row(i, t)
             if not covers:
                 _add_row(None, None, fname)
+        self._update_po_marks()
 
     def _remove_table(self, side: str, index: int):
         """Removes one table entirely (not just unchecking it) from the
@@ -2292,7 +2328,93 @@ class MainWindow(QMainWindow):
         self._mr_df  = self._concat_checked(self._mr_table_list,  self._mr_tables)
         self._ctr_df = self._concat_checked(self._ctr_table_list, self._ctr_tables)
         self._refresh_inline_previews()
+        self._update_po_marks()
         self._update_state()
+
+    # ── PO check of the ticked MR sheets (compared with the CTR Tracker, like its MR lookup) ─────────────────
+
+    _PO_COLORS = {"ok": "#2E7D32", "bad": "#C62828", "unsure": "#D4A000"}
+    _PO_SYMBOL = {"ok": "✔", "bad": "✖", "unsure": "?"}
+
+    def _tracker_path_now(self) -> str:
+        try:
+            return self._ctr_tracker._tracker_edit.text().strip()
+        except Exception:
+            return ""
+
+    def _update_po_marks(self):
+        """Puts ✔ / ✖ / ? (and ⚠ when the PO is closed) in front of each TICKED MR sheet: its PO cell (config
+        mr_po_check.po_cell) against the tracker rows of the CTR the sheet names. The tooltip lists what is right /
+        wrong. Unticked sheets show nothing. The tracker is read once (off the UI thread) and kept until it changes."""
+        lw = getattr(self, "_mr_table_list", None)
+        if lw is None:
+            return
+        marks = []
+        for k in range(lw.count()):
+            row_w = lw.itemWidget(lw.item(k))
+            if getattr(row_w, "_po_mark", None) is not None:
+                marks.append(row_w)
+        if not marks:
+            return
+        ticked = [w for w in marks if w._checkbox.isChecked()]
+        for w in marks:
+            if w not in ticked:
+                w._po_mark.setText("")
+                w._po_mark.setToolTip("")
+        if not ticked:
+            return
+        path = self._tracker_path_now()
+
+        def show(w, text, color, tip):
+            pal = w._po_mark.palette()
+            pal.setColor(w._po_mark.foregroundRole(), QColor(color))     # QPalette, not a stylesheet: tooltips stay normal
+            w._po_mark.setPalette(pal)
+            w._po_mark.setText(text)
+            w._po_mark.setToolTip(tip)
+
+        if not path or not Path(path).is_file():
+            for w in ticked:
+                show(w, "?", self._PO_COLORS["unsure"],
+                     "PO check: no CTR Tracker file is set. Choose it on the CTR Tracker tab.")
+            return
+        try:
+            stamp = Path(path).stat().st_mtime
+        except OSError:
+            stamp = 0
+        cache = getattr(self, "_po_rows", None)
+        if not cache or cache[0] != (path, stamp):
+            for w in ticked:
+                show(w, "…", MUTED, "PO check: reading the CTR Tracker…")
+            if getattr(self, "_po_worker", None) is None or not self._po_worker.isRunning():
+                self._po_worker = TrackerRowsWorker(path, self)
+                self._po_worker.done.connect(lambda p, rows, st=stamp: self._on_po_rows(p, st, rows, None))
+                self._po_worker.error.connect(lambda p, msg, st=stamp: self._on_po_rows(p, st, None, msg))
+                self._po_worker.start()
+            return
+        rows, err = cache[1], cache[2]
+        closed_value = str(_CFG["ctr_tracker_po"].get("closed_value", "CLOSED"))
+        for w in ticked:
+            if err:
+                show(w, "?", self._PO_COLORS["unsure"], f"PO check: the CTR Tracker could not be read ({err}).")
+                continue
+            t = w._po_table
+            if "po_cell" not in t:
+                show(w, "?", self._PO_COLORS["unsure"],
+                     ("PO check not possible: this comparison was saved before version 1.0.29, so the PO cell "
+                      f"({_CFG['mr_po_check']['po_cell']}) of this sheet was not saved with it. "
+                      "Add the MR file again to check it."))
+                continue
+            res = check_mr_po(t.get("po_cell"), t.get("ref"), rows, closed_value)
+            text = self._PO_SYMBOL[res["state"]] + (" ⚠" if res["closed"] else "")
+            show(w, text, self._PO_COLORS[res["state"]],
+                 f"PO check of {t['source_sheet']} (cell {_CFG['mr_po_check']['po_cell']}):\n" + "\n".join(res["lines"]))
+
+    def _on_po_rows(self, path: str, stamp: float, rows, err):
+        if path != self._tracker_path_now():
+            self._update_po_marks()          # the path changed meanwhile: read the new one
+            return
+        self._po_rows = ((path, stamp), rows, err)
+        self._update_po_marks()
 
     def _concat_checked(self, lw: QListWidget, tables: list) -> pd.DataFrame:
         parts = []

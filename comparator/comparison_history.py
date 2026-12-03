@@ -116,6 +116,9 @@ def _tables_to_json(tables: list[dict]) -> list[dict]:
             "source_sheet": t["source_sheet"],
             "table_name":   t["table_name"],
             "data":         t["data"].to_dict(orient="records"),
+            # The CTR number of the page and (MR pages) the text of its PO cell: the PO check needs them. Absent in
+            # saves made before 1.0.29 — the check then says so (app._update_po_marks).
+            **{k: t[k] for k in ("ref", "po_cell") if k in t},
         }
         for t in tables
     ]
@@ -128,6 +131,7 @@ def _tables_from_json(raw: list[dict]) -> list[dict]:
             "source_sheet": t["source_sheet"],
             "table_name":   t["table_name"],
             "data":         pd.DataFrame(t["data"]),
+            **{k: t[k] for k in ("ref", "po_cell") if k in t},
         }
         for t in raw
     ]

@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and version numbers come from the [VERSION](VERSION) file.
 
+## [1.0.29] - 2026-12-03
+
+### Added
+
+- **MR vs CTR Comparator: PO check of the ticked MR sheets.** In front of each ticked MR sheet (Step 2) a mark shows whether the PO in its PO cell is in the CTR Tracker: **✔** the PO and every line named (`4301489488-7-8` = PO, lines 7 and 8) are on the tracker rows of the CTR the sheet names (the MR lookup's `find_pos`), **✖** the PO or a line is not, **?** (yellow, bold) nothing to compare (empty cell, no CTR on the sheet, no tracker file, or no line named while the tracker has lines), **⚠** added when the PO is CLOSED in the tracker's PO Status column. The tooltip says what is right and wrong. Leading zeros and the PD&MS `PO-` prefix are ignored. The tracker is the file set on the CTR Tracker tab, read off the UI thread. The cell is new config `mr_po_check.po_cell` (E3). `ctr_tools/mr_lookup.py` (`split_mr_po`, `check_mr_po`), `comparator/sheet_parser.py` (`po_cell` per MR table), `app.py` (`_update_po_marks`, `TrackerRowsWorker`); `tests/test_mr_po_check.py`.
+- **The PO cell and the sheet's CTR number are saved with a comparison** (`comparison_history`: `po_cell`, `ref` per table). A comparison saved before 1.0.29 has neither: its marks are a yellow **?** whose tooltip says it was saved before 1.0.29 and the MR file must be added again.
+- **Settings → Files and folders lists every remembered file and folder.** Besides SAGE Export, the output folder and the statistics folder it now has the AZN and USD CTR templates, the AZN and USD pricebooks, the Combined DB, the Word proposal templates folder and the **CTR Tracker workbook**, each with **Change…** / **Clear** (the change reaches the live box of its tab and is saved at once), and **Last-used folders** (the folder each file window opens in) with **Forget all**. `common/settings_view.py` (`_REMEMBERED`), `common/last_dir.py` (`all_dirs`, `forget_all`); `tests/test_settings_paths.py`.
+- **File dialogs open in the folder last used** (`common/last_dir.py`, QSettings `paths/last_dir/<name>`): the comparator's MR and CTR pickers, MR lookup, pricebooks, purchase orders, the PO's CTR file, column keywords import / export / test, renames import / export and the output folder.
+
 ## [1.0.28] - 2026-12-01
 
 ### Added

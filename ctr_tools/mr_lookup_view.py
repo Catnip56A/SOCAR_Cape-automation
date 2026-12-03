@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QToolButton, QVBoxLayout,
 )
 
+from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from ctr_tools.mr_lookup import MRError, find_pos, read_mr_ctrs
 from ctr_tools.tasks import TASKS
 from ctr_tools.tracker_fast import read_tracker_rows
@@ -202,8 +203,9 @@ class MRLookupWidget(QGroupBox):
         self._status.setText("")
 
     def _choose(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Choose an MR file", "", "Excel files (*.xlsx *.xlsm *.xls)")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose an MR file", _start_dir("mr_lookup"), "Excel files (*.xlsx *.xlsm *.xls)")
         if path:
+            _remember_dir("mr_lookup", path)
             self.lookup(path)
 
     def lookup(self, mr_path: str) -> None:

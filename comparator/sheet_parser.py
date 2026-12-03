@@ -81,6 +81,28 @@ def _ref_of_ws(ws) -> str | None:
         return None
 
 
+def _po_cell_of_ws(ws) -> str | None:
+    """The text of the MR page's PO cell (config mr_po_check.po_cell, E3): the PO number, then the PO title."""
+    try:
+        from ctr_tools.config import CFG
+        v = ws[CFG["mr_po_check"]["po_cell"]].value
+        return str(v) if v not in (None, "") else None
+    except Exception:
+        return None
+
+
+def _po_cell_of_sheet(file, sheet_name: str) -> str | None:
+    try:
+        from openpyxl.utils.cell import coordinate_to_tuple
+        from ctr_tools.config import CFG
+        row, col = coordinate_to_tuple(CFG["mr_po_check"]["po_cell"])
+        top = pd.read_excel(file, sheet_name=sheet_name, header=None, nrows=row)
+        v = top.iat[row - 1, col - 1]
+        return str(v) if isinstance(v, str) and v.strip() else (None if pd.isna(v) else str(v))
+    except Exception:
+        return None
+
+
 def _ref_of_sheet(file, sheet_name: str) -> str | None:
     try:
         top = pd.read_excel(file, sheet_name=sheet_name, header=None, nrows=12)
@@ -472,6 +494,7 @@ def _parse_named_ranges(wb, display_name: str, include_cover: bool = False) -> l
                         "data":         df,
                         "notes":        notes,
                         "ref":          _ref_of_ws(ws) or (None if is_mr else find_ctr_ref([display_name])),
+                        **({"po_cell": _po_cell_of_ws(ws)} if is_mr else {}),
                     })
 
     return results
@@ -796,6 +819,7 @@ def parse_workbook(path, sheet_names=None, filename=None, include_cover=False) -
             "data":         df,
             "notes":        notes,
             "ref":          _ref_of_sheet(_make_file(), sn) or (find_ctr_ref([display_name]) if fmt != "mr" else None),
+            **({"po_cell": _po_cell_of_sheet(_make_file(), sn)} if fmt == "mr" else {}),
         })
 
 
