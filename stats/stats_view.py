@@ -1443,11 +1443,15 @@ class StatsPanel(QWidget):
         if self._state_kind is not None:        # a state from the window wins
             return
         n = 0
+        n_cost_days = 0
         price = self._mode == MODE_PRICE
         if self._base is not None and not self._base.empty and not price:
             costed = getattr(self, "_costed_all", None)
             if costed is not None:
                 n = costed.loc[costed["problem"] == cs.NO_SAGE, "key"].nunique()
+                # Equipment without days is not costed either (only when quantities are used).
+                if self._use_stock_types:                    # MR vs CTR panel only (the Generator has its own Days cells)
+                    n_cost_days = costed.loc[costed["problem"] == cs.NO_DAYS, "key"].nunique()
         parts = []
         if price and self._base is not None and not self._base.empty:
             if self._price_note:
@@ -1476,6 +1480,9 @@ class StatsPanel(QWidget):
                 f"{n} Stock Code(s) are not in the SAGE Export and are NOT counted (shown in red). "
                 "Double-click a red row's Unit cost to type it in, or update SAGE and press "
                 "Reload statistics." + (f" {self._no_sage_note}" if self._no_sage_note else ""))
+        if n_cost_days:
+            parts.append(f"{n_cost_days} equipment Stock Code(s) have no Days and are NOT counted (shown in red) — "
+                         "double-click the Days cell of a red row and type the days.")
         if n_disp:
             parts.append(
                 f"{n_disp} Stock Code(s) have a rechargeability that differs from SAGE and are NOT "

@@ -1223,7 +1223,17 @@ class MainWindow(QMainWindow):
             "The CTR side then accepts a .docx proposal as well as CTR Excel files.\n"
             "A proposal has no Stock Codes: it is matched by Description (the default mode does that).\n"
             "Its prices are shown, not compared.")
+        # MR only: Compare without any CTR (or proposal). Only in effect while no CTR file is loaded.
+        self._mr_only_chk = QCheckBox("MR only")
+        self._mr_only_chk.setToolTip(
+            "Compare needs no CTR: analyse the MR files on their own.\n"
+            "Every MR row is listed under “Only in MR”; the statistics are calculated from the MR.\n"
+            "Equipment has no CTR to take its days from, so type the Days in the Statistics tab.\n"
+            "Works together with Proposal mode. Only in effect while no CTR file (or proposal) is\n"
+            "loaded; with one loaded, Compare works as usual.")
+        self._mr_only_chk.toggled.connect(lambda _=False: self._update_state())
         hint_row.addWidget(self._compare_hint, 1)
+        hint_row.addWidget(self._mr_only_chk)
         hint_row.addWidget(self._proposal_chk)
         hint_row.addWidget(_match_lbl)
         hint_row.addWidget(self._match_mode_combo)
@@ -2445,18 +2455,30 @@ class MainWindow(QMainWindow):
 
     # ── State machine: step indicator, hint, button, status ───────────────────
 
+    def _mr_only_active(self) -> bool:
+        """MR only is in effect: it is ticked and no CTR (or proposal) data is loaded."""
+        return self._mr_only_chk.isChecked() and self._ctr_df.empty
+
     def _update_state(self):
         has_mr  = not self._mr_df.empty
         has_ctr = not self._ctr_df.empty
-        ready   = has_mr and has_ctr
+        self._mr_only_chk.setEnabled(not has_ctr)            # with a CTR loaded the tick means nothing
+        mr_only = self._mr_only_active()
+        ready   = has_mr and (has_ctr or mr_only)
 
         self._compare_btn.setEnabled(ready)
 
         if not has_mr and not has_ctr:
             self._step_bar.set_step(0)
             self._compare_hint.setText(
-                "Upload at least one MR and one CTR file to continue.")
+                "Upload at least one MR file to continue (MR only)." if mr_only
+                else "Upload at least one MR and one CTR file to continue.")
             self._set_status("")
+        elif has_mr and not has_ctr and mr_only:
+            self._step_bar.set_step(1)
+            self._compare_hint.setText("")
+            self._set_status(
+                f"MR only — {len(self._mr_df)} MR rows. Review table selection, then click Compare.")
         elif has_mr and not has_ctr:
             self._step_bar.set_step(1)
             self._compare_hint.setText("Now upload a CTR file to continue.")
@@ -2746,9 +2768,17 @@ class MainWindow(QMainWindow):
         ctr = self._ctr_df.copy()
 
         mode = self._match_mode()
-        mr, ctr, problem = assign_keys(
-            mr, ctr, mode,
-            stock_col_fallback={"MR": find_key_col(list(mr.columns)), "CTR": find_key_col(list(ctr.columns))})
+        mr_only = self._mr_only_active()
+        if mr_only:
+            # No CTR side: its keys are never needed. An empty copy of the MR frame stands in for it so
+            # assign_keys finds its columns; the real CTR side is then an empty frame with only a key.
+            mr, _blank, problem = assign_keys(
+                mr, mr.iloc[0:0], mode, stock_col_fallback={"MR": find_key_col(list(mr.columns)), "CTR": find_key_col(list(mr.columns))})
+            ctr = pd.DataFrame({"_KEY_": pd.Series(dtype=object)})
+        else:
+            mr, ctr, problem = assign_keys(
+                mr, ctr, mode,
+                stock_col_fallback={"MR": find_key_col(list(mr.columns)), "CTR": find_key_col(list(ctr.columns))})
         if problem:
             side, cols = problem
             what = "Description" if mode == MATCH_DESC else "Stock Code or Description"
@@ -2880,6 +2910,8 @@ class MainWindow(QMainWindow):
 
         now = datetime.now().strftime("%H:%M")
         self._set_status(
+            f"Compared at {now} (MR only, no CTR) — {len(only_mr_df)} MR rows."
+            if mr_only else
             f"Compared at {now} — "
             f"{len(matched)} matched · "
             f"{len(only_mr_df)} only in MR · "
