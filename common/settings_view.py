@@ -23,8 +23,8 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QTableWidget,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QTableWidget,
     QTableWidgetItem, QToolButton, QMenu, QVBoxLayout, QWidget, QInputDialog,
 )
 
@@ -36,6 +36,7 @@ import ctr_tools.presets as _presets
 import ctr_tools.source_choices as _choices
 import ctr_tools.stockcode_types as _types
 from common import last_dir as _last_dir
+from common import network_check as _net
 from common.last_dir import remember as _remember_dir, start_dir as _start_dir
 from comparator import column_keywords as _kw
 from common.keywords_view import KeywordsDialog
@@ -599,6 +600,19 @@ class _CurrencyListWorker(QThread):
             self.error.emit(str(exc))
 
 
+class _NetworkCheckWorker(QThread):
+    """Runs the Google connection check off the main thread (a blocked host can take its 10 s timeout)."""
+    progress = Signal(str)
+    done = Signal(object)                 # the common.network_check.Report
+
+    def __init__(self, net_factory, parent=None):
+        super().__init__(parent)
+        self._net_factory = net_factory
+
+    def run(self):
+        self.done.emit(_net.run_checks(self._net_factory(), self.progress.emit))
+
+
 class SettingsTab(QWidget):
     # (key, title, kind, hint): the files / folders the app remembers besides SAGE, output and statistics. A key of the
     # CTR Generator tab's boxes (window.CTRGeneratorWidget._path_edits) or "tracker" (the CTR Tracker tab's workbook).
@@ -803,6 +817,40 @@ class SettingsTab(QWidget):
         g4.addLayout(cur_row)
         lay.addWidget(grp4)
 
+        # ── Network check (Google) ───────────────────────────────────────────
+        grp5 = QGroupBox("Network check (Google)")
+        g5 = QVBoxLayout(grp5)
+        hint5 = QLabel("Checks whether this laptop can reach the Google servers a Google-Sheets task log would use "
+                       "(sign-in, the Sheets API, docs.google.com) and whether the company inspects HTTPS. It sends "
+                       "no key, no sign-in and no data, and changes nothing. If something fails, show the report to IT.")
+        hint5.setStyleSheet(_MUTED)
+        hint5.setWordWrap(True)
+        g5.addWidget(hint5)
+        net_row = QHBoxLayout()
+        self._net_btn = QPushButton("Check Google connection")
+        self._net_btn.clicked.connect(self._run_network_check)
+        net_row.addWidget(self._net_btn)
+        self._net_note = QLabel("")
+        self._net_note.setStyleSheet(_MUTED)
+        net_row.addWidget(self._net_note, 1)
+        self._net_copy = QPushButton("Copy")
+        self._net_copy.clicked.connect(self._copy_network_report)
+        self._net_save = QPushButton("Save report…")
+        self._net_save.clicked.connect(self._save_network_report)
+        for b in (self._net_copy, self._net_save):
+            b.setVisible(False)
+            net_row.addWidget(b)
+        g5.addLayout(net_row)
+        self._net_out = QPlainTextEdit()
+        self._net_out.setReadOnly(True)
+        self._net_out.setMaximumHeight(170)
+        self._net_out.setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 11px;")
+        self._net_out.setVisible(False)                 # stays hidden until the first run: no taller window
+        g5.addWidget(self._net_out)
+        self._net_report = ""
+        self._net_factory = _net.Net                    # a test puts a fake network here
+        lay.addWidget(grp5)
+
         self._where = QLabel()
         self._where.setStyleSheet(_MUTED)
         self._where.setWordWrap(True)
@@ -979,6 +1027,46 @@ class SettingsTab(QWidget):
         worker.done.connect(_done)
         worker.error.connect(_err)
         worker.start()
+
+    # ── network check (Google) ────────────────────────────────────────────────
+
+    def _run_network_check(self) -> None:
+        self._net_btn.setEnabled(False)
+        self._net_note.setText("Checking …")
+        worker = _NetworkCheckWorker(self._net_factory, self)
+        self._net_worker = worker                     # keep it alive until it finishes
+        worker.progress.connect(self._net_note.setText)
+        worker.done.connect(self._network_check_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _network_check_done(self, rep) -> None:
+        self._net_report = _net.format_report(rep)
+        self._net_out.setPlainText(self._net_report)
+        self._net_out.setVisible(True)
+        self._net_copy.setVisible(True)
+        self._net_save.setVisible(True)
+        self._net_btn.setEnabled(True)
+        self._net_note.setText(("✔ " if rep.ok else "✖ ") + rep.verdict)
+        self._net_note.setStyleSheet("color: " + ("#2E7D32" if rep.ok else "#C62828") + "; font-size: 11px; font-weight: bold;")
+        log.info("Google connection check: %s", "ok" if rep.ok else rep.verdict)
+
+    def _copy_network_report(self) -> None:
+        QApplication.clipboard().setText(self._net_report)
+
+    def _save_network_report(self) -> None:
+        start = _start_dir("network_report")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save the report", str(Path(start) / "google_connection_report.txt") if start else "google_connection_report.txt",
+            "Text (*.txt)")
+        if not path:
+            return
+        try:
+            Path(path).write_text(self._net_report, encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Save the report", f"The report could not be saved:\n{exc}")
+            return
+        _remember_dir("network_report", path)
 
     def showEvent(self, event):          # values may have changed in another tab
         self.refresh()
