@@ -31,15 +31,17 @@ from dataclasses import replace
 from datetime import date as _date
 
 from PySide6.QtCore import QSettings, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QProgressDialog, QPushButton, QRadioButton,
     QScrollArea, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ctr_tools import config as _config
 from ctr_tools.tracker import (
-    CTREntry, company_project_code, extract_ctr_data, job_type_options,
-    location_options, match_site,
+    CTREntry, extract_ctr_data, job_type_options,
+    location_options, looks_like_location_client, match_site, project_code_for,
 )
 from ctr_tools.tracker_fast import IN_BATCH_CONFLICT_MARKER, find_older_revisions, write_entries_fast
 from ctr_tools.po import ctr_base
@@ -225,6 +227,8 @@ class CTRTrackerWidget(QWidget):
         self._batch: list[CTREntry] = []
         self._current_entry: CTREntry | None = None
         self._locations = location_options()
+        self._auto_project_code = ""        # the Project Code the form filled in by itself (to tell it from one typed by hand)
+        self._bp_asked_for = ""             # the Client text the "add to the BP list?" question was last asked for
         self._workers: list[_WriteWorker] = []
         self._retry_tick_timer = QTimer(self)
         self._retry_tick_timer.setInterval(1000)
@@ -343,6 +347,8 @@ class CTRTrackerWidget(QWidget):
 
         self._client_edit      = QLineEdit()
         self._client_edit.textChanged.connect(self._on_client_changed)
+        self._client_edit.textEdited.connect(lambda _t: setattr(self, "_bp_asked_for", ""))     # typed again = may ask again
+        self._client_edit.editingFinished.connect(self._offer_bp_client)
         self._ctr_no_edit      = QLineEdit()
         self._date_edit        = QLineEdit()
         self._date_edit.setPlaceholderText("YYYY-MM-DD")
@@ -368,6 +374,8 @@ class CTRTrackerWidget(QWidget):
         self._site_combo.currentTextChanged.connect(self._on_site_changed)
 
         self._project_code_edit = QLineEdit()
+        self._project_code_plain = QPalette(self._project_code_edit.palette())
+        self._project_code_edit.textChanged.connect(lambda _=None: self._paint_project_code())
         self._tracker_location_combo = QComboBox()
         self._tracker_location_combo.addItems(["Onshore", "Offshore", "Georgia"])
 
@@ -516,29 +524,69 @@ class CTRTrackerWidget(QWidget):
             self._value_warning.setVisible(True)
         else:
             self._value_warning.setVisible(False)
+        self._bp_asked_for = ""
+        self._offer_bp_client()                  # a BP-looking Client that is not in the BP list: offer to add it
 
     def _on_site_changed(self, name: str):
         loc = self._locations.get(name)
         if loc:
-            self._tracker_location_combo.setCurrentText(loc["tracker_location"])
-            # A company-based Project Code (see _on_client_changed) takes
-            # priority over the location's — don't let picking a site
-            # silently clobber it back.
-            if not company_project_code(self._client_edit.text()):
-                self._project_code_edit.setText(loc["project_code"])
+            self._tracker_location_combo.setCurrentText(loc["tracker_location"])   # the bucket follows the site, for every client
+        self._update_project_code()
 
     def _on_client_changed(self, client: str):
-        code = company_project_code(client)
+        self._update_project_code()
+
+    def _offer_bp_client(self) -> None:
+        """A Client that names BP but is not in the BP list (e.g. "BP Exploration (Azerbaijan)"): ask whether to add it,
+        so it gets its Location's Project Code from now on. Asked once per entry (not on every key, and not again when
+        the field loses focus after the question), and again the next time the name is entered while it is not in the
+        list."""
+        client = self._client_edit.text().strip()
+        if not looks_like_location_client(client) or client == self._bp_asked_for:
+            return
+        self._bp_asked_for = client
+        answer = QMessageBox.question(
+            self, "Add to the BP list?",
+            f"“{client}” looks like a BP client, but it is not in the BP list, so its Project Code is not taken from "
+            "the Location.\n\nAdd it to the BP list? (Only BP clients get their Project Code from the Location; "
+            "the list is the setting ctr_tracker_location_clients in template_config.json.)")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            _config.add_tracker_location_client(client)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could not save the BP list", f"The list could not be saved:\n{exc}")
+            return
+        self._update_project_code()
+
+    def _update_project_code(self) -> None:
+        """Fill the Project Code from the Client and the Location (tracker.project_code_for): a BP client gets its
+        Location's code, another client its company code, and otherwise nothing. A code the form filled in earlier
+        and that no longer applies is cleared; one the user typed is left alone."""
+        code = project_code_for(self._client_edit.text(), self._site_combo.currentText())
         if code:
+            self._auto_project_code = code
             self._project_code_edit.setText(code)
-        else:
-            # No company override applies (anymore) — fall back to
-            # whatever the currently selected Location gives, same as if
-            # it had just been picked. If no Location is selected either,
-            # there's nothing to fall back to, so the field is left alone.
-            loc = self._locations.get(self._site_combo.currentText())
-            if loc:
-                self._project_code_edit.setText(loc["project_code"])
+        elif self._project_code_edit.text() == self._auto_project_code:
+            self._auto_project_code = ""
+            self._project_code_edit.setText("")
+        self._paint_project_code()
+
+    def _paint_project_code(self) -> None:
+        """Red when a CTR is being entered (a Client or a Location is set) and the Project Code is still empty, so it
+        cannot be missed. A palette, not a style sheet: a style sheet on a box turns its tooltips black."""
+        edit = self._project_code_edit
+        missing = (bool(self._client_edit.text().strip()) or self._site_combo.currentIndex() > 0) \
+            and not edit.text().strip()
+        pal = QPalette(self._project_code_plain)
+        if missing:
+            pal.setColor(QPalette.ColorRole.Base, QColor("#FFCDD2"))
+        edit.setPalette(pal)
+        edit.setToolTip(
+            "No Project Code could be filled in: the Location list's codes are BP's, and this Client is not BP "
+            "and is not in the company list (Settings). Type the Project Code." if missing else
+            "BP CTRs get the Project Code of their Location; other companies get theirs from the company list "
+            "(Settings). You can type over it.")
 
     def _add_to_batch(self):
         if len(self._batch) >= _MAX_BATCH:

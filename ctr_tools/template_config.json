@@ -243,6 +243,8 @@
     "PD&MS":                           "AZE0082"
   },
 
+  "ctr_tracker_location_clients": ["BP", "BP Exploration (Caspian Sea)", "BP Exploration (Shah Deniz)"],
+
   "ctr_tracker_po": {
     "_comment": "Purchase orders in the CTR Tracker: the tracker columns a PO is written into, and the printed labels of the SAP purchase-order PDF. Delivery date goes to the tracker's PO Valid from column; Type of PO is typed by the user.",
     "col_po_number": "H",

@@ -13,6 +13,7 @@ touching this file when the layout changes.
 
 from __future__ import annotations
 
+import re
 import logging
 import shutil
 from dataclasses import dataclass
@@ -103,6 +104,35 @@ def company_project_code(client: str) -> str | None:
         if name.strip().lower() == client_norm:
             return code
     return None
+
+
+def location_clients() -> list[str]:
+    """Clients whose Project Code comes from the site (Location) list: BP, for now. From config
+    (ctr_tracker_location_clients); another company is added there."""
+    return [str(c) for c in CFG.get("ctr_tracker_location_clients", [])]
+
+
+def is_location_client(client: str) -> bool:
+    """The CTR's Client is one of location_clients() (capitals and spaces around it do not matter)."""
+    norm = client.strip().lower()
+    return bool(norm) and any(c.strip().lower() == norm for c in location_clients())
+
+
+def looks_like_location_client(client: str) -> bool:
+    """The Client names BP (the word "BP" on its own, in any capitals: "BP Exploration (Azerbaijan)") but is not
+    in the BP list yet — the form then offers to add it."""
+    return bool(re.search(r"\bbp\b", client, re.IGNORECASE)) and not is_location_client(client)
+
+
+def project_code_for(client: str, site: str) -> str | None:
+    """The Project Code a CTR gets by itself, or None when there is none to give (the form leaves the field empty
+    and shows it in red). A BP client (location_clients) gets its Location's code, whatever the company list says;
+    any other client gets its code from ctr_tracker_companies. The Location list holds BP's codes, so it is never
+    used for another client."""
+    if is_location_client(client):
+        loc = location_options().get(site)
+        return loc["project_code"] if loc else None
+    return company_project_code(client)
 
 
 def _main_sheet(wb) -> "openpyxl.worksheet.worksheet.Worksheet":

@@ -419,6 +419,12 @@ _DEFAULTS: dict = {
         "PD&MS":                           "AZE0082",
     },
 
+    # Clients whose Project Code comes from the site (Location) list above: those FMA… codes are BP's. Only a CTR
+    # whose Client is in this list gets a Project Code from its Location; for any other client the code comes from
+    # ctr_tracker_companies, and when that has none the field stays empty (shown in red). A client in both lists
+    # uses the Location code (BP wins). Add another company here when it gets its own site list.
+    "ctr_tracker_location_clients": ["BP", "BP Exploration (Caspian Sea)", "BP Exploration (Shah Deniz)"],
+
     # Purchase orders (CTR Tracker, "Purchase orders" section). Column letters of the tracker sheet a PO is written
     # into (the row of the CTR the user picks) and the printed labels of the SAP purchase-order PDF the reader looks
     # for. Edit here, not in code, if the tracker or the PO layout changes. The company column is the tracker's own
@@ -706,6 +712,40 @@ def _save_dict(key: str, entries: dict) -> None:
     CFG[key] = dict(data[key])
     log.info("Settings saved: %s now has %d entr%s (%s)", key, len(data[key]), "y" if len(data[key]) == 1 else "ies",
              _CONFIG_PATH.name)
+
+
+def _save_list(key: str, items: list[str]) -> None:
+    """Like _save_dict, for a list-of-strings section (every other setting kept, file replaced in one step, applied at
+    once). Raises ValueError if the file cannot be read (nothing is written) and OSError if it cannot be saved."""
+    _seed_user_copy()
+    try:
+        data = _read_config_file(_CONFIG_PATH)
+    except Exception as exc:
+        raise ValueError(f"{_CONFIG_PATH.name} could not be read ({exc})") from exc
+    data[key] = [str(x) for x in items]
+    tmp = _CONFIG_PATH.with_name(_CONFIG_PATH.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(_CONFIG_PATH)
+    finally:
+        tmp.unlink(missing_ok=True)
+    CFG[key] = list(data[key])
+    log.info("Settings saved: %s now has %d entries (%s)", key, len(data[key]), _CONFIG_PATH.name)
+
+
+def add_tracker_location_client(name: str) -> None:
+    """Add a client to the list whose Project Code comes from the Location (BP's list). The list in the user's file is
+    kept as it is (a file without the key starts from the built-in list); a name already there (capitals ignored) is not added twice."""
+    name = name.strip()
+    if not name:
+        return
+    try:
+        current = _read_config_file(_CONFIG_PATH).get("ctr_tracker_location_clients")
+    except Exception:
+        current = None
+    current = [str(c) for c in current] if isinstance(current, list) else [str(c) for c in _DEFAULTS["ctr_tracker_location_clients"]]
+    if name.lower() not in {c.strip().lower() for c in current}:
+        _save_list("ctr_tracker_location_clients", current + [name])
 
 
 def shipped_tracker_companies() -> dict:
