@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and version numbers come from the [VERSION](VERSION) file.
 
+## [1.0.30] - 2026-12-08
+
+### Added
+
+- **MR vs CTR Comparator: MR only (1.0.30 part 1).** A **MR only** tick (next to *Proposal mode*, above Compare) lets Compare run with **no CTR or proposal** loaded: every MR row is listed under *Only in MR*, Matched and Only in CTR stay empty, and the statistics are calculated from the MR rows. It is only in effect while no CTR data is loaded: with a CTR (or proposal) loaded the tick is greyed out and Compare works as before; the tick is remembered if the CTR is removed. It works together with Proposal mode. Equipment has no CTR to take its days from, so its Days wait for the user (the existing orange "type days" cells). A saved MR-only comparison reopens normally but does not remember that it was MR only. `app.py` (`_mr_only_chk`, `_mr_only_active`, `_update_state`, `_run_compare`); `tests/test_mr_only.py`.
+- **Missing-days warning in the cost view.** The Statistics banner of the MR vs CTR tab already warned about equipment without Days in *Document price*; it now also does in the cost view (when quantities are used), so every mode warns: "N equipment Stock Code(s) have no Days and are NOT counted (shown in red)". The CTR Generator's own panel is unchanged. `stats/stats_view.py` (`_update_note_banner`).
+- **Settings → Network check (Google).** A **Check Google connection** button that tests, with the app's own network code (`urllib`: the computer's proxy and certificates), DNS / port 443 / TLS for the five Google hosts a Google-Sheets task log would use, who issued each certificate (not Google = the company inspects HTTPS), three empty requests (Google's error answer proves the host is reachable) and, when certifi is installed, the same TLS test with certifi's certificates. A plain verdict, **Copy** and **Save report…** (no user name, proxy passwords hidden). Sends no key, sign-in or data. First step of the Google-Sheets trial (`.claude/specs/google_sheets_task_log.md`). `common/network_check.py`, `common/settings_view.py` (`_NetworkCheckWorker`, `_run_network_check`); `tests/test_network_check.py` (fake network).
+- **CTR Tracker: add a BP-looking Client to the BP list.** A Client that contains the word BP (any capitals) but is not in `ctr_tracker_location_clients` makes the form ask, when the field is left or a CTR is loaded, whether to add it; Yes saves it in the user's `template_config.json` (the file is kept as it is, a damaged one is reported and not overwritten) and the Project Code is filled; No asks again the next time the name is entered. `config.add_tracker_location_client`, `tracker.looks_like_location_client`, `tracker_window._offer_bp_client`; `tests/test_tracker_companies.py`.
+
+### Fixed
+
+- **CTR Tracker: Project Code of a non-BP client.** The Location list's Project Codes (FMA…) are BP's, but the form used them for every client without a company code. Now a **BP** client (`ctr_tracker_location_clients`: `BP`, `BP Exploration (Caspian Sea)`, `BP Exploration (Shah Deniz)`; a company can be added there) gets the code of its Location (BP wins if it is also in the company list), any other client gets its company code, and **otherwise the field is left empty and shown in red** (while a Client or Location is set; a palette and a tooltip say why) so it is not missed. A code the user typed is kept; one the form filled in is cleared when it stops applying. The Tracker Location bucket still follows the site for every client. `ctr_tools/tracker.py` (`project_code_for`, `is_location_client`, `location_clients`), `tracker_window.py` (`_update_project_code`, `_paint_project_code`), `config.py` / `template_config.json`; `tests/test_tracker_companies.py`.
+
 ## [1.0.29] - 2026-12-03
 
 ### Added

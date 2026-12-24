@@ -20,6 +20,7 @@ See [USER_GUIDE.md](USER_GUIDE.md) for full step-by-step usage of all three tool
 - **Match by** — Stock Code, then Description (default), Stock Code only, or Description only (letters and digits only, case and punctuation ignored); the choice is remembered
 - Items **without a Stock Code** (a forklift, a truck) are kept and compared by Description; they are not part of the cost statistics
 - **Proposal mode** — compare an MR with a Word proposal (a Word `.docx`) in place of a CTR: its items table is read, lines are matched by Description, prices are shown but not compared
+- **MR only** — compare with no CTR or proposal loaded: every MR row is listed under Only in MR and the statistics come from the MR alone (equipment Days are typed by the user); a warning in the Statistics tab names equipment without Days
 - Comparison results across **Matched**, **Only in MR**, **Only in CTR**, **Needs Review**, and **Error Data** tabs
 - **Combined View** — aggregates matched rows to one line per Stock Code, summing Qty across every contributing document per side; Stock Codes whose rows disagree on Unit are held out for manual approval in Needs Review
 - **Filter documents** — show only rows from chosen MR/CTR files and sheets using `MR:<doc>><sheet>` terms joined with and/or/not and brackets; view-only, downloads keep everything
@@ -52,7 +53,8 @@ See [USER_GUIDE.md](USER_GUIDE.md) for full step-by-step usage of all three tool
 - **MR lookup**: choose an MR file; the app reads the CTR it names and lists the tracker rows (POs) of that CTR (read only)
 - **PO check in the MR vs CTR Comparator**: each ticked MR sheet shows ✔ / ✖ / ? (and ⚠ for a closed PO) — its PO cell (E3, configurable) against the tracker rows of its CTR
 - Cost breakdown in USD whatever the CTR's currency (AZN figures converted at the tracker's rate); scaffold (equipment and consumables) in its own column; the CTR's own consumables mark-up (editable); the figures of an earlier CTR are cleared from the row it is written into
-- Companies with one fixed Project Code are edited in Settings
+- A Client that names BP but is not in the BP list is offered for it (the question appears when the field is left or a CTR is loaded)
+- Companies with one fixed Project Code are edited in Settings; the Location list's codes are BP's, so only a BP client gets one from its Location (any other client without a company code is left empty and shown in red)
 - Optional timestamped backup of the tracker workbook before every write
 
 ---
