@@ -36,8 +36,12 @@ See [USER_GUIDE.md](USER_GUIDE.md) for full step-by-step usage of all three tool
 - Cost statistics for the loaded request (SAGE expected cost, rechargeable vs non-rechargeable); values the request does not state (quantities, days, rates, …) are never assumed — they stay blank and red, and Generate leaves those rows out after you confirm; the statistics can be saved as Excel
 - A **Go to value** button (next / pick from a list) for missing values and Stock Codes not in SAGE, and **Ctrl+F** find in every table
 - Remembers manual corrections ("Saved Renames") so the same CTR Request description matches automatically next time
+- **Currencies** in both modes: a default currency per category and per cell; a price in another currency than its CTR's is converted through manats at the CBAR rate and written as a formula (Generate refuses a missing rate)
+- **Transport** goes to the CTR of its currency: AZN to the AZN CTR's Third Party Activities, any other to the USD CTR's (its total in the Summary's *Total Other Activities*); each line's total shows ₼ or $
+- A rate or price typed on an unmatched (red) row is used, listed with its document, section and line in a warning before Generate, and logged without descriptions, codes or amounts
 - Fills the AZN and USD CTR templates with all rows, totals, and header fields, and exports each to PDF via LibreOffice (a Word proposal's PDF is made by Word when it is installed, else by LibreOffice)
 - A **Settings** window (gear button at the left of the tab bar) for every remembered file and folder (SAGE, templates, pricebooks, Combined DB, tracker workbook, last-used dialog folders) and saved aliases / renames / presets (each list can be reset, with a backup copy)
+- **Settings → Network check (Google)**: checks whether this computer can reach the Google hosts a shared task log would need, with a report that can be saved; no key or data is sent
 - Presets for recurring project field combinations (client, location, scope, revision, job ref, output folder)
 - **Formulas** in every number cell and box (`=25/12`, `=(5+1.5)*2`): the cell shows the result, keeps the formula for editing, and a hover text says what the number means
 - **Reload all** and **Ctrl+Shift picks**: read the CTR Request file again for a whole table or for the rows × columns you picked (your edits are replaced after a question)
@@ -169,7 +173,9 @@ SOCAR_Cape-automation/
 │   ├── app_logging.py      #   Rotating app.log / crash.log setup
 │   ├── find_bar.py         #   Ctrl+F on tables and trees
 │   ├── hover_text.py       #   Full text of a cut-off cell on hover
-│   └── settings_view.py    #   The Settings window
+│   ├── settings_view.py    #   The Settings window
+│   ├── last_dir.py         #   The folder each file window opens in
+│   └── network_check.py    #   Google connection check used by Settings
 ├── ctr_tools/               # CTR Generator + CTR Tracker
 │   ├── window.py            # CTR Generator tab
 │   ├── builder_azn.py       # AZN CTR spreadsheet writer

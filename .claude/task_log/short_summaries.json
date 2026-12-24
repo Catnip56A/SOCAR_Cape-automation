@@ -66,5 +66,9 @@
   "1.0.28|CTR Tracker": "Purchase orders now come in four types you choose (BP, Standard, PD&MS, CDC); a closed PO marks its tracker rows CLOSED after you confirm what the app found; Standard POs are checked against the uploaded pricebook (price, unit, currency, description); PO Valid to is filled, whole notes are shown, several CTRs or POs can be removed at once with Delete, and a new MR lookup lists the purchase orders of the CTR an MR names.",
   "1.0.28|App-wide / Infrastructure": "The guide, changelog and README were brought up to date for every new purchase-order feature, and the work was saved as nine clearly named steps.",
   "1.0.29|MR vs CTR Comparator": "Each ticked MR sheet now shows a tick, a cross or a question mark telling whether the purchase order written on it (and its lines) is in the CTR Tracker for that CTR, with a warning when the PO is closed and the reasons on hover; the PO is saved with a saved comparison.",
-  "1.0.29|App-wide / Infrastructure": "Settings now lists every file and folder the app remembers, each can be changed or cleared there, and file windows open in the folder you used last; the guide, changelog and README were updated."
+  "1.0.29|App-wide / Infrastructure": "Settings now lists every file and folder the app remembers, each can be changed or cleared there, and file windows open in the folder you used last; the guide, changelog and README were updated.",
+  "1.0.30|MR vs CTR Comparator": "An MR can now be analysed on its own, without a CTR, and the statistics warn about equipment with no days.",
+  "1.0.30|CTR Tracker": "The Project Code is now filled correctly for BP and other clients, and a new BP client name can be added to the list.",
+  "1.0.30|CTR Generator": "Values typed by hand are no longer left out, prices and transport can be in different currencies, and transport goes to the matching AZN or USD CTR.",
+  "1.0.30|App-wide / Infrastructure": "A check of the Google connection was added in Settings, and the guide, changelog and README were updated."
 }
