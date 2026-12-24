@@ -290,8 +290,8 @@ def test_a_priced_cell_holds_a_number_and_a_currency_shown_as_its_sign():
     assert eq.columnCount() == len(W._EQUIPMENT_HEADERS) and "Currency" not in W._EQUIPMENT_HEADERS   # no separate column
     normal = {k: tbl.horizontalHeaderItem(col).text() for k, tbl, col in
               ((k, t, c) for k, t, c in w._money_columns())}
-    assert normal == {"manpower": "Rate AZN", "equipment": "Rate/Day USD", "consumables": "Unit Price USD",
-                      "transport": "Rate AZN"}
+    assert normal == {"manpower": "Rate", "equipment": "Rate/Day", "consumables": "Unit Price",
+                      "transport": "Rate"}
     assert w._groups["equipment"].title() == "Plant & Equipment — USD"
     w._word_proposal_check.setChecked(True)
     for key, tbl, col in w._money_columns():                                   # no fixed currency in the Rate headers
@@ -340,7 +340,7 @@ def test_a_priced_cell_holds_a_number_and_a_currency_shown_as_its_sign():
     # the sums are in manats too, and the normal CTR look comes back untouched
     assert "₼" in w._usd_equip_lbl.text()
     w._word_proposal_check.setChecked(False)
-    assert eq.horizontalHeaderItem(W._EQ_RATE).text() == "Rate/Day USD" and eq.horizontalHeaderItem(W._EQ_TOTAL).text() == "Total USD"
+    assert eq.horizontalHeaderItem(W._EQ_RATE).text() == "Rate/Day" and eq.horizontalHeaderItem(W._EQ_TOTAL).text() == "Total USD"
     assert eq.item(r, W._EQ_TOTAL).text() == f"{2 * 10 * 3:.2f}" and "$" in w._usd_equip_lbl.text()
     assert delegate.parts(idx) == ("10", "$")                                     # outside Word proposal mode the category's own currency
     assert w._groups["equipment"].title() == "Plant & Equipment — USD"

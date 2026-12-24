@@ -260,9 +260,18 @@ def _validate_template_layout(ws, template_path) -> None:
             problems.append(
                 f"{what} expected at {addr} (a formula), found {cell.value!r}")
 
-    _check_formula_cell(_azn["cell_summary_onshore"],  "Summary 'Total Project Support'")
-    _check_formula_cell(_azn["cell_summary_offshore"], "Summary 'Total Offshore Activities'")
-    _check_formula_cell(_azn["cell_summary_combined"], "Summary 'Estimated CTR Total'")
+    # A template that carries Third Party Activities has the Summary that much further down, plus its own
+    # "Total Other Activities" line above the grand total.
+    section = _third_party_section(ws)
+    shift = section[1] - (_OTHER_DATA_END + _OTHER_TOTAL_GAP + 1) if section else 0
+
+    def _moved(addr: str, extra: int = 0) -> str:
+        row, col = _cell_row_col(addr)
+        return f"{_col_letter(col)}{row + shift + extra}"
+
+    _check_formula_cell(_moved(_azn["cell_summary_onshore"]),  "Summary 'Total Project Support'")
+    _check_formula_cell(_moved(_azn["cell_summary_offshore"]), "Summary 'Total Offshore Activities'")
+    _check_formula_cell(_moved(_azn["cell_summary_combined"], 1 if section else 0), "Summary 'Estimated CTR Total'")
 
     # Section totals sit total_gap rows below each section's data range.
     _check_formula_cell(f"G{_SUPPORT_DATA_END + _SUPPORT_TOTAL_GAP + 1}",
@@ -293,6 +302,23 @@ def _validate_template_layout(ws, template_path) -> None:
         )
         log.error("%s [template: %s]", msg, template_path)
         raise ValueError(msg)
+
+
+def find_titled_section(ws, title: str, total_label: str) -> "tuple[int, int] | None":
+    """(title row, total row) of a section the template carries, found by the texts in column A: the title row,
+    then its column headers, its data rows and the total row. None when the sheet has no such section."""
+    def text(row):
+        return str(ws.cell(row=row, column=1).value or "").strip().lower()
+    title_row = next((r for r in range(1, ws.max_row + 1) if text(r) == title.strip().lower()), None)
+    if title_row is None:
+        return None
+    total_row = next((r for r in range(title_row + 2, ws.max_row + 1) if text(r) == total_label.strip().lower()), None)
+    return (title_row, total_row) if total_row else None
+
+
+def _third_party_section(ws) -> "tuple[int, int] | None":
+    return find_titled_section(ws, _azn.get("third_party_label", "Third Party Activities"),
+                               _azn.get("third_party_total_label", "Total Third Party Activities"))
 
 
 def _write_summary_formula(ws, row: int, col: int, value: str) -> None:
@@ -551,6 +577,68 @@ def _third_party_qty(tp: dict) -> float:
     return _require_float(tp, "quantity", f"Third Party line {tp.get('description')!r}")
 
 
+def _write_third_party_lines(ws, data_start: int, rows: list[dict]) -> None:
+    for i, tp in enumerate(rows):
+        r = data_start + i
+        _what    = f"Third Party line {tp.get('description') or i + 1!r}"
+        qty      = _require_float(tp, "quantity", _what)
+        rate     = _require_float(tp, "rate_azn", _what)
+        duration = _require_float(tp, "duration", _what)
+        # No mark-up is a stated case (the fuel line carries none), so a
+        # blank mark-up is "none", not a missing figure.
+        markup   = _safe_float(tp.get("markup", 0), 0.0)
+        uom      = str(tp.get("uom", "") or "").strip()
+
+        ws.cell(row=r, column=1).value = str(tp.get("comment", "") or "")
+        ws.cell(row=r, column=2).value = _pick(tp, "quantity", qty)
+        ws.cell(row=r, column=3).value = str(tp.get("description", "") or "")
+        # A line that carries no mark-up is left blank rather than showing
+        # "0.0%", the way the hand-priced CTR this section is modelled on
+        # writes its un-marked-up fuel line. Excel reads the empty cell as 0
+        # in the row's (1+D) term either way.
+        markup_cell = ws.cell(row=r, column=4)
+        markup_cell.value = markup or None
+        markup_cell.number_format = _azn.get("third_party_markup_format", "0.0%")
+        ws.cell(row=r, column=5).value = f"{duration:g} {uom}".strip()
+        ws.cell(row=r, column=6).value = _pick(tp, "rate_azn", rate)
+        ws.cell(row=r, column=7).value = (
+            f"=B{r}*F{r}*{_DURATION_NUMBER.format(cell=f'E{r}')}*(1+D{r})"
+        )
+
+
+def _hide_empty_quantities(ws, data_start: int, rows: list[dict]) -> None:
+    """A line with a quantity of 0 or less is written but hidden, and counts 0."""
+    for i, tp in enumerate(rows):
+        if _third_party_qty(tp) <= 0:
+            r = data_start + i
+            ws.row_dimensions[r].hidden = True
+            ws.cell(row=r, column=7).value = 0
+
+
+def _fill_third_party_section(ws, title_row: int, total_row: int, rows: list[dict], col_count: int) -> tuple[int, int]:
+    """Writes the lines into the Third Party Activities section the template carries (its title, headers, data rows
+    and total). More lines than it has rows: rows are added. The unused ones are hidden, except that a section
+    with nothing to show keeps one blank line. Returns (total row, rows added)."""
+    data_start = title_row + 2
+    extra = max(0, len(rows) - (total_row - data_start))
+    if extra:
+        _insert_rows_preserving_merges(ws, total_row, extra)
+        for i in range(extra):
+            _copy_row_format(ws, total_row - 1, total_row + i, col_count)
+        total_row += extra
+    for r in range(data_start, total_row):
+        for c in range(1, 8):
+            _set_cell(ws, r, c, None)
+    _write_third_party_lines(ws, data_start, rows)
+    for r in range(title_row, total_row + 1):
+        ws.row_dimensions[r].hidden = data_start + len(rows) <= r < total_row
+    _hide_empty_quantities(ws, data_start, rows)
+    if not any(_third_party_qty(tp) > 0 for tp in rows) and data_start + len(rows) < total_row:
+        ws.row_dimensions[data_start + len(rows)].hidden = False
+    ws.cell(row=total_row, column=7).value = f"=SUM(G{data_start}:G{total_row - 1})"
+    return total_row, extra
+
+
 def _write_third_party_section(
     ws, after_row: int, rows: list[dict], col_count: int, labor_data_start: int,
 ) -> tuple[int, int]:
@@ -614,40 +702,11 @@ def _write_third_party_section(
     for i, heading in enumerate(_azn.get("third_party_headers", []), start=1):
         ws.cell(row=col_hdr_row, column=i).value = heading
 
-    for i, tp in enumerate(rows):
-        r = data_start + i
-        _what    = f"Third Party line {tp.get('description') or i + 1!r}"
-        qty      = _require_float(tp, "quantity", _what)
-        rate     = _require_float(tp, "rate_azn", _what)
-        duration = _require_float(tp, "duration", _what)
-        # No mark-up is a stated case (the fuel line carries none), so a
-        # blank mark-up is "none", not a missing figure.
-        markup   = _safe_float(tp.get("markup", 0), 0.0)
-        uom      = str(tp.get("uom", "") or "").strip()
-
-        ws.cell(row=r, column=1).value = str(tp.get("comment", "") or "")
-        ws.cell(row=r, column=2).value = _pick(tp, "quantity", qty)
-        ws.cell(row=r, column=3).value = str(tp.get("description", "") or "")
-        # A line that carries no mark-up is left blank rather than showing
-        # "0.0%", the way the hand-priced CTR this section is modelled on
-        # writes its un-marked-up fuel line. Excel reads the empty cell as 0
-        # in the row's (1+D) term either way.
-        markup_cell = ws.cell(row=r, column=4)
-        markup_cell.value = markup or None
-        markup_cell.number_format = _azn.get("third_party_markup_format", "0.0%")
-        ws.cell(row=r, column=5).value = f"{duration:g} {uom}".strip()
-        ws.cell(row=r, column=6).value = _pick(tp, "rate_azn", rate)
-        ws.cell(row=r, column=7).value = (
-            f"=B{r}*F{r}*{_DURATION_NUMBER.format(cell=f'E{r}')}*(1+D{r})"
-        )
+    _write_third_party_lines(ws, data_start, rows)
 
     for r in range(hdr_row, total_row + 1):
         ws.row_dimensions[r].hidden = False
-    for i, tp in enumerate(rows):                       # quantity 0 or less: hide the line
-        if _third_party_qty(tp) <= 0:
-            r = data_start + i
-            ws.row_dimensions[r].hidden = True
-            ws.cell(row=r, column=7).value = 0
+    _hide_empty_quantities(ws, data_start, rows)
 
     ws.cell(row=total_row, column=1).value = _azn.get(
         "third_party_total_label", "Total Third Party Activities")
@@ -774,6 +833,13 @@ def build_azn(
     #    second section or the summary block ──────────────────────────────────
     _COLS = 9   # columns A–I used by data rows
 
+    # The template's own Third Party Activities section, if it has one. openpyxl does not move a row's "hidden"
+    # flag when rows are inserted above it, so its hidden lines are shown first and hidden again where they end up.
+    section = _third_party_section(ws)
+    if section:
+        for row in range(section[0], section[1] + 1):
+            ws.row_dimensions[row].hidden = False
+
     support_capacity = _SUPPORT_DATA_END - _SUPPORT_DATA_START + 1
     support_extra    = max(0, len(support_rows) - support_capacity)
     if support_extra:
@@ -885,11 +951,20 @@ def build_azn(
     #    Summary block, and only when the request actually has transport /
     #    hired-service lines (the template ships without the section). ─────
     third_party_total_row = None
-    # No section at all when every line has a quantity of 0 or less.
-    if any(_third_party_qty(tp) > 0 for tp in third_party_rows):
+    template_rows = 0                # rows the template's own section holds: the Summary sits that much lower
+    if section:
+        template_rows = section[1] - (_OTHER_DATA_END + _OTHER_TOTAL_GAP + 1)
+        offset = _row_shift          # manpower rows added above the section
+        third_party_total_row, tp_extra = _fill_third_party_section(
+            ws, section[0] + offset, section[1] + offset, third_party_rows, _COLS)
+        _row_shift += tp_extra
+    # A template without the section gets one, and none at all when every line has a quantity of 0 or less.
+    elif any(_third_party_qty(tp) > 0 for tp in third_party_rows):
         third_party_total_row, tp_inserted = _write_third_party_section(
             ws, other_total_row, third_party_rows, _COLS, other_start)
         _row_shift += tp_inserted
+    print_shift = _row_shift         # rows added: what the print area has to grow by
+    _row_shift += template_rows
 
     # ── Summary cells — addresses from config, shifted by any inserted rows ────
     _r, _c = _cell_row_col(_azn["cell_summary_onshore"])
@@ -909,7 +984,12 @@ def build_azn(
     # right below the labor one; every numbered item below it (Contingency)
     # shifts down a place and is renumbered to match.
     summary_extra = 0
-    if third_party_total_row is not None:
+    if section:                      # the template already has the line, numbered
+        tp_summary_row = other_summary_row + 1
+        combined_row  += 1
+        _write_summary_formula(ws, tp_summary_row, _c, f"=G{third_party_total_row}")
+        summary_addrs.append(f"{_col_letter(_c)}{tp_summary_row}")
+    elif third_party_total_row is not None:
         tp_summary_row = other_summary_row + 1
         combined_row  += 1
         summary_extra  = 1
@@ -954,7 +1034,7 @@ def build_azn(
     # Every row inserted above moved the document's tail down by that much;
     # the print area has to follow or the bottom of the CTR silently stops
     # appearing in the PDF.
-    _extend_print_area(ws, _row_shift + summary_extra)
+    _extend_print_area(ws, print_shift + summary_extra)
     _clear_placeholder_cells(ws, _azn.get("placeholder_texts", []))
     _fit_to_page_width(ws)
 

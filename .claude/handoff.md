@@ -1,39 +1,40 @@
-# Handoff — 2026-12-01 (1.0.28, purchase orders in the CTR Tracker)
+# Handoff — 2026-12-24 (1.0.30: MR only, tracker Project Code, Google network check; sync research)
 
 ## Goal
-CTR Tracker, 1.0.28: purchase orders (closed PO status, four PO types, Standard pricebook check), bulk delete, MR lookup. VERSION is 1.0.28.
+1.0.30 across MR vs CTR Comparator, CTR Tracker and Settings; research on syncing the commercial department's task log / CTC.
 
 ## Done
-- Nine commits ("part 1" … "part 9", one feature each, docs and tests inside): closed PO → PO Status W, PD&MS, CDC, Standard + Type of PO choice, bulk delete + Type of PO open for PD&MS/CDC, PO list improvements (PO Valid to, whole note, revision, grey CTR file button, page-break fix), MR lookup, MR info button + hidden pages, Standard pricebook check.
-- Verified: about 70 offscreen PO / MR / pricebook tests pass; window-size, inspector and template-config tests pass. The user ran the Windows checklist (items 1-8: PO status, type dropdown, PD&MS/CDC, Standard + pricebook, notes, bulk delete, MR lookup, layout) and said all of it works.
-- Task log updated this session: MA265-MA274 added (1.0.28), General Form rebuilt and read back; short_summaries.json has the two new 1.0.28 lines.
+- MR only tick + missing-days warning in the cost view: `tests/test_mr_only.py` (6); the user did Windows checks 1-6.
+- Tracker Project Code: Location list codes only for BP clients (`ctr_tracker_location_clients`), company code otherwise, else empty + red; BP-looking Client (word BP) offers "add to the BP list". 12 offscreen tests; Windows NOT checked.
+- Settings → Network check (Google): `common/network_check.py`, fake-network tests; one real run from WSL (all OK). NOT run on a worker laptop.
+- Full suite 538 passed, 0 failed (2026-12-24, after the last code change). VERSION 1.0.30, CHANGELOG, README, USER_GUIDE, tests/README, spec `.claude/specs/google_sheets_task_log.md` written.
+- Task log (Excel): MA279-MA282 added, all four sheets refreshed (timestamped backup in the repo root, git-ignored).
 
 ## In progress / not fully done
-- Not verified: the full 469+ suite was not re-run (only the PO area and a few others; a `-k tracker` run timed out). No .exe build was made (the user said "later build").
-- Pricebook check was only tried with test copies of the dummy pricebooks (the dummies carry placeholder prices 5 / 1); real pricebooks not tried.
-- PD&MS PO revision: not built; the user writes it by hand and will clarify where it goes.
-- Scanned CDC POs (`CDC PO26-3127_Signed.pdf`, `…3846…`) are still unreadable (no text layer, no OCR in the app).
+- Commits: four commands were given (parts 1-3 + documents); whether the user ran them is unknown. handoff.md is NOT in them.
+- Task log still lacks rows for: tracker fix, BP prompt, network check, ARCHITECTURE.md, the reform; and the Shortened Form row for 1.0.30 (it lists released tasks only).
+- .exe not built/verified (also not since the October restructure).
+- Google trial: only step 1 (the check) exists; steps 2-6 of the spec unbuilt. CTC (MA282): nothing but discussion.
 
 ## Decisions (with reasoning)
-- The user picks the type of PO (BP (SAP) / Standard / PD&MS / CDC) and a file of another structure is declined: no guessing, to avoid false positives.
-- Description picking is off only when a PO has no description (PD&MS, CDC); Standard keeps it.
-- An MR's own CTR = the one on the page whose sheet name contains "socar", else the first on a visible page; hidden / very hidden pages (macro template CH-/NCH-) are marked and never primary.
-- Unit names that count as the same (HR = HUR …) are an editable list in config (`pricebook_uom_aliases`); description must be 90 % alike (`pricebook_desc_min`).
-- The page-break fix is needed by the Standard reader (a part number can sit after a page break).
-- No Co-Authored-By line in commits (the user's rule). History was rewritten from 10 messy commits to 9 clean ones; backup branch `backup-1.0.28-before-reform` still exists.
-- The user dropped "app optimizations" ("no need").
+- Sync: Google Sheets + service account (key typed once, copied to the user data folder, never in build/git; sheet restricted, humans = Viewers). Trial = task log only; CTC needs an internal server with version checks (IT prefers it). Graph/SharePoint out (data leaves corporate servers), shared folder out (online-only files), Outlook COM only as fallback.
+- Overwrite safety: snapshot of the row at load, compare whole content at Save, conflict window, read-back; one owner per row; Deleted marker.
+- BP rule order: BP > company code > none (red); "contains BP" = whole word, asked once per entry, again when re-entered; the Tracker Location bucket still follows the site for every client (user has not confirmed).
+- Reform plan (next part of 1.0.30): ARCHITECTURE.md first, then shared UI helpers (`_group_css`, `_make_table`, `_file_picker_row`, `_highlight_row`, `_ro_item` in ctr_tools/window.py) to common/, then subfolders inside ctr_tools (generator/, tracker/, word_proposal/); config, paths, aliases, desc_renames, presets, stockcode_types, xl_formula, inspector and their JSON stay at ctr_tools/ (Path(__file__) and app.spec). window.py/app.py are NOT split. One move per commit, full suite each time.
+- The test harness already sandboxes the config path (checked); the stand-alone check script was removed (in-app only).
 
 ## Next
-Ask the user what comes next (build, PD&MS revision, real pricebook test, or the Word proposal Windows checks from 1.0.27).
+Ask whether the four commits were made; user builds the .exe and does the Windows checks; then a NEW session for the reform (start with ARCHITECTURE.md). Add the task log rows when asked.
 
 ## Open questions
-- Where does a PD&MS revision go (written by hand by the user)?
-- Delete the branch `backup-1.0.28-before-reform`?
-- A CDC text version of the scanned POs is still to come.
+- Manager/IT: Google account for work data? HTTPS to the five hosts open? Who keeps/rotates the key? Which Outlook, Task Scheduler for normal users? Entry columns and "no tasks that day" behaviour.
+- What exactly is CTC (inputs, outputs, who types)? Roles and conflict rules for it.
+- Which Client texts do real BP CTRs show (only `BP` seen in test files)?
 
 ## Parked
-- MA133 (new CTR Request form, 0 %) and MA129 (contract terms and pricebooks per company, 1 %) stay until feature development ends.
-- CDC scans / OCR; a standard-PO pricebook upload per company (MA129).
+- Daily send by Outlook; Google trial steps 2-6; CTC; MA133 / MA129; CDC scans / OCR; map picture and long script not updated for 1.0.28/1.0.29; deck draft 10 / plan never opened in PowerPoint / Word.
 
 ## Windows checks
-1.0.28 checklist done by the user. Still open: the Standard pricebook check with the real pricebooks; the 1.0.27 items (Word proposal template folder, Templates… window, cover text and page breaks in Word).
+- Tracker: BP CTR gets its Location's code; non-BP client without a company code → empty red field; `BP Exploration (Azerbaijan)` asks once, Yes fills the code, No asks again next entry.
+- Settings → Network check: on a worker laptop (colours, Copy, Save report, small window still scrolls).
+- Still open from before: Standard pricebook check with real pricebooks; 1.0.27 Word proposal items.

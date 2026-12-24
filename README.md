@@ -98,8 +98,10 @@ The source code lives in WSL, but the build runs in a **Windows PowerShell** ses
 3. **Install dependencies** (`uv` may not be on the Windows PATH — use plain pip instead):
 
    ```powershell
-   pip install PySide6 pandas openpyxl pypdf rapidfuzz pyinstaller
+   python -m pip install PySide6 pandas openpyxl pillow pypdf rapidfuzz lxml python-docx docxtpl xlwings pyinstaller
    ```
+
+   Anything already installed is skipped. These are the build's own Windows libraries: what `uv sync` installs on the WSL side is not used by the build. **`pillow` is easy to miss and nothing warns you:** without it the app still builds and runs, but every CTR it generates comes out without the template's logo.
 4. **Build the exe**:
 
    ```powershell
@@ -107,7 +109,7 @@ The source code lives in WSL, but the build runs in a **Windows PowerShell** ses
    ```
 
    Note the capital `P` in `PyInstaller` — use `python -m PyInstaller` if `pyinstaller` is not found directly.
-5. **Collect the output** from `dist\MR_CTR_Comparator.exe` — copy it to wherever you want to distribute it.
+5. **Collect the output** from `dist\Commercial-automation.exe` — copy it to wherever you want to distribute it.
 
 > **Tip:** if `\\wsl$\Ubuntu` gives a "path not found" error, run `wsl --list` to get the exact distro name (it is often `Ubuntu-22.04`, not just `Ubuntu`).
 

@@ -123,6 +123,10 @@ _DEFAULTS: dict = {
         # empty across the printed columns are contracted, so a template
         # that does carry something here keeps showing it.
         "main_unused_blocks": [[9, 18], [23, 62], [67, 107]],
+        # Third Party Activities on the USD CTR: transport priced in USD (or converted to it).
+        "third_party_label":         "Third Party Activities",
+        "third_party_total_label":   "Total Third Party Activities",
+        "third_party_markup_format": "0.0%",
         "main_printed_cols": 7,
         # The Pricing sheet carries its own copy of the header block. It
         # isn't a second set of inputs — each cell mirrors the Main sheet's

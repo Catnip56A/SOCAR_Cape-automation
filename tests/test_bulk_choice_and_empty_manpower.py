@@ -68,7 +68,7 @@ def _generate_stopping_after_checks(w):
     """Press Generate with an empty Manpower table; stop at the first thing after the checks."""
     w._req_manpower_tbl.setRowCount(0)
     H.resolve_disparities(w)
-    w._azn_tpl_edit.setText(str(H.INPUTS / "AZN_TEMPLATE.xlsx"))
+    w._azn_tpl_edit.setText(str(H.INPUTS / "AZN_TEMPLATE_LEGACY.xlsx"))
     w._usd_tpl_edit.setText(str(H.INPUTS / "USD_TEMPLATE.xlsx"))
     w._out_dir_edit.setText(str(H.SANDBOX / "out" / "empty_mp"))
     w._job_ref_edit.setText("999")
@@ -78,7 +78,7 @@ def _generate_stopping_after_checks(w):
 
     def stop(*a, **k):
         raise _Stop()
-    w._collect_rows = stop
+    real_worker, H.W.CTRWorker = H.W.CTRWorker, stop     # reached only once every check and warning is passed
     H.msgs.clear()
     try:
         w._generate()
@@ -86,7 +86,7 @@ def _generate_stopping_after_checks(w):
     except _Stop:
         return "went on"
     finally:
-        del w._collect_rows                  # the Generator is shared with the other tests
+        H.W.CTRWorker = real_worker
 
 
 def test_empty_manpower_warns_by_default_and_cancel_stops():

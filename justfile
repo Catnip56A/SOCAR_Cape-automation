@@ -21,9 +21,9 @@ setup:
 # Deliberately doesn't go through `uv run` — this folder's .venv was created
 # by `uv sync` on the WSL/Linux side (for `just run`/`just setup`), and it
 # contains a Unix symlink (lib64 -> lib) that uv on native Windows can't
-# rebuild over the \\wsl$ UNC path. Requires PySide6/pandas/openpyxl/
-# pyinstaller installed globally on Windows: `pip install PySide6 pandas
-# openpyxl pypdf rapidfuzz pyinstaller`.
+# rebuild over the \\wsl$ UNC path. Requires these
+# installed globally on Windows: `pip install PySide6 pandas
+# openpyxl pillow pypdf rapidfuzz lxml python-docx docxtpl xlwings pyinstaller`.
 build:
     python -m PyInstaller app.spec
 

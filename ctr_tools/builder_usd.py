@@ -120,6 +120,7 @@ from openpyxl.utils import column_index_from_string as _col_idx
 from openpyxl.utils import get_column_letter as _col_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
+from ctr_tools.builder_azn import _DURATION_NUMBER, find_titled_section
 from ctr_tools.config import CFG
 from ctr_tools.naming import ctr_output_filename
 from ctr_tools.xl_formula import pick as _pick
@@ -565,6 +566,49 @@ def _mirror_pricing_header(ws_p, main_sheet: str) -> None:
     _mirror("pricing_cell_scope",      "cell_scope")
 
 
+def _third_party_rows(ws, template_path) -> tuple[int, int, int]:
+    """(first data row, last data row, total row) of the USD template's Third Party Activities section, found by
+    its titles. A filler row just above the total is left out."""
+    title, total_label = _usd["third_party_label"], _usd["third_party_total_label"]
+    found = find_titled_section(ws, title, total_label)
+    if not found:
+        raise ValueError(f"USD template {Path(template_path).name} has no “{title}” section (a “{title}” title, "
+                         f"the column headers, rows and “{total_label}” in column A), so the USD transport lines "
+                         "have nowhere to go.")
+    title_row, total_row = found
+    last = total_row - 1
+    if str(ws.cell(row=last, column=8).value or "").strip() in _usd.get("placeholder_texts", []):
+        last -= 1
+    return title_row + 2, last, total_row
+
+
+def _write_third_party(ws, rows: list[dict], start: int, end: int, total_row: int) -> None:
+    """Transport / hired-service lines priced in USD (or in another currency, already converted by the caller) into
+    the template's own Third Party Activities section, its total by formula. A line with a quantity of 0 or
+    less is written but hidden and counts 0, as in the AZN CTR. The columns are the AZN section's: Comment,
+    Quantity, Description, Mark Up, Duration & UOM, Rate, Total."""
+    if len(rows) > end - start + 1:
+        raise ValueError(f"{len(rows)} USD transport lines do not fit the USD template's Third Party Activities "
+                         f"section ({end - start + 1} rows).")
+    for i, tp in enumerate(rows):
+        r = start + i
+        what = f"Third Party line {tp.get('description') or i + 1!r}"
+        qty = _require_float(tp, "quantity", what)
+        rate = _require_float(tp, "rate_azn", what)          # the line's rate, here in USD
+        duration = _require_float(tp, "duration", what)
+        markup = _safe_float(tp.get("markup", 0), 0.0)
+        _set_cell(ws, r, 1, str(tp.get("comment", "") or ""))
+        _set_cell(ws, r, 2, _pick(tp, "quantity", qty))
+        _set_cell(ws, r, 3, str(tp.get("description", "") or ""))
+        _set_cell(ws, r, 4, markup or None)
+        ws.cell(row=r, column=4).number_format = _usd["third_party_markup_format"]
+        _set_cell(ws, r, 5, f"{duration:g} {str(tp.get('uom', '') or '').strip()}".strip())
+        _set_cell(ws, r, 6, _pick(tp, "rate_azn", rate))
+        _set_cell(ws, r, 7, f"=B{r}*F{r}*{_DURATION_NUMBER.format(cell=f'E{r}')}*(1+D{r})" if qty > 0 else 0)
+        ws.row_dimensions[r].hidden = qty <= 0
+    _write_addr(ws, f"G{total_row}", f"=SUM(G{start}:G{end})")
+
+
 def build_usd(
     equip_rows: list[dict],
     consump_rows: list[dict],
@@ -573,6 +617,7 @@ def build_usd(
     job_ref: str,
     header: dict | None = None,
     markup_rate: float | None = None,
+    third_party_rows: list[dict] | None = None,
 ) -> Path:
     """
     equip_rows: list of dicts with keys:
@@ -643,8 +688,10 @@ def build_usd(
     except Exception as e:
         raise ValueError(f"Could not read USD Template {template_path}: {e}") from e
 
+    with_transport = any((tp.get("quantity") or 0) > 0 for tp in third_party_rows or [])
     try:
         _validate_template_layout(ws_m, template_path)
+        tp_place = _third_party_rows(ws_m, template_path) if with_transport else None
     except ValueError:
         # Don't leave a copy of the unmodified template in the output folder
         # looking like a finished CTR.
@@ -938,6 +985,12 @@ def build_usd(
     ws_m[cons_total_addr] = (
         f"={cons_raw_addr}+{cons_markup_addr}+{cons_transport_addr}+{cons_services_markup_addr}"
     )
+
+    # USD transport: the Third Party Activities section, whose total is Summary "Total Other Activities" (not the
+    # Materials block's "Transportation and Customs Clearance" line). Nothing is touched without such lines.
+    if tp_place:
+        _write_third_party(ws_m, third_party_rows, *tp_place)
+        _write_addr(ws_m, _shift_cell(_usd["cell_summary_other"], total_shift), f"=G{tp_place[2]}")
 
     summary_equip_addr = _shift_cell(_usd["cell_summary_equip"], total_shift)
     ws_m[summary_equip_addr] = f"={total_equip_addr}"

@@ -158,7 +158,7 @@ _MP_NAT       = 13  # nationality — editable
 
 _MANPOWER_HEADERS = [
     "Type", "Shift", "Shift Type", "Encoding", "Description", "Match By", "Matched Item",
-    "Num\nEmployees", "Quantity (Hrs)", "UOM", "Rate AZN", "Total AZN", "Status", "Nationality",
+    "Num\nEmployees", "Quantity (Hrs)", "UOM", "Rate", "Total AZN", "Status", "Nationality",
 ]
 
 # ── unified equipment table column indices ────────────────────────────────────
@@ -175,7 +175,7 @@ _EQ_STATUS = 9
 
 _EQUIPMENT_HEADERS = [
     "Description", "Stock Code", "Match By", "Matched Item",
-    "Quantity", "Unit", "Rate/Day USD", "Days", "Total USD", "Status",
+    "Quantity", "Unit", "Rate/Day", "Days", "Total USD", "Status",
 ]
 
 # ── unified consumables table column indices ──────────────────────────────────
@@ -191,7 +191,7 @@ _CS_STATUS = 8
 
 _CONSUMABLES_HEADERS = [
     "Description", "Stock Code", "Match By", "Matched Item",
-    "Quantity", "Unit", "Unit Price USD", "Total USD", "Status",
+    "Quantity", "Unit", "Unit Price", "Total USD", "Status",
 ]
 
 # ── transport table column indices (AZN "Third Party Activities") ────────────
@@ -206,7 +206,7 @@ _TR_TOTAL  = 7   # read-only, computed
 
 _TRANSPORT_HEADERS = [
     "Requested Type", "Description", "Quantity", "Duration", "Duration UOM",
-    "Rate AZN", "Mark Up %", "Total AZN",
+    "Rate", "Mark Up %", "Total",
 ]
 
 # What the headers say in Word proposal mode: a price is in its own cell's currency (the cell shows the
@@ -267,6 +267,7 @@ class CTRWorker(QThread):
         output_dir:    str,
         job_ref:       str,
         third_party_rows: list[dict] | None = None,
+        usd_third_party_rows: list[dict] | None = None,
         header_azn:    dict | None = None,
         header_usd:    dict | None = None,
         markup_rate:   float | None = None,
@@ -282,6 +283,7 @@ class CTRWorker(QThread):
         self._equip_rows    = equip_rows
         self._consump_rows  = consump_rows
         self._third_party_rows = list(third_party_rows or [])
+        self._usd_third_party_rows = list(usd_third_party_rows or [])
         self._azn_tpl       = azn_tpl
         self._usd_tpl       = usd_tpl
         self._output_dir    = output_dir
@@ -378,6 +380,7 @@ class CTRWorker(QThread):
             usd_xlsx = build_usd(
                 self._equip_rows, self._consump_rows, self._usd_tpl, out, self._job_ref,
                 header=self._header_usd, markup_rate=self._markup_rate,
+                third_party_rows=self._usd_third_party_rows,
             )
             log.info("CTRWorker: USD spreadsheet written: %s", usd_xlsx)
             job.done(step)
@@ -552,6 +555,7 @@ _LOADED_ROLE = Qt.UserRole + 53   # the text a cell had right after it was loade
 _PICK_ROLE = Qt.UserRole + 54     # True on a cell picked with Ctrl+Shift+click for a reload
 _TR_EXC_ROLE = Qt.UserRole + 55    # a Transport row's Mark Up % cell: True = this line is an exception, False = it shares the mark-up
 _TR_PREV_ROLE = Qt.UserRole + 56   # the text that cell had before the user's edit (to tell a real change)
+_AUTO_PRICE_ROLE = Qt.UserRole + 57  # on a Rate / Price cell: the text a pricebook / SAGE match put there
 _FORMULA_ROLE = Qt.UserRole + 51   # (formula text, the value text it gave, unit); live only while the cell still holds that value
 
 
@@ -720,9 +724,9 @@ class _DaysQtyDelegate(_DaysViewMixin, _JumpOverlayDelegate):
 
 
 class _MoneyDelegate(_DaysViewMixin, _JumpOverlayDelegate):
-    """A Rate / Price cell in Word proposal mode: the number in the left half and the currency in the right
+    """A Rate / Price cell: the number in the left half and the currency in the right
     half, drawn as the currency's sign (₼ $ £ €). The editor is a number box plus a drop-down of
-    the currency codes (AZN, USD, GBP …) that are turned on. Outside Word proposal mode it is an ordinary cell."""
+    the currency codes (AZN, USD, GBP …) that are turned on. The same in CTR and Word proposal mode."""
 
     NON_RECHARGEABLE = "NON-RECHARGEABLE"
 
@@ -732,7 +736,7 @@ class _MoneyDelegate(_DaysViewMixin, _JumpOverlayDelegate):
         self._popup_next = False
 
     def _active(self) -> bool:
-        return self._owner._word_proposal_on()
+        return True
 
     def parts(self, index) -> tuple[str, str]:
         """(the number as typed, the currency's sign); no sign for a text such as NONRECHARG."""
@@ -839,10 +843,13 @@ class _MoneyDelegate(_DaysViewMixin, _JumpOverlayDelegate):
     def setModelData(self, editor, model, index):
         if not self._active():
             return self._commit(model, index, editor.text(), self._recall(index))
+        # Read everything first: saving the currency makes the view load the open editor again, which would
+        # put the old number back over the typed one (a price typed into a cell was lost).
+        typed, initial = editor._edit.text(), self._recall(index)
         chosen = editor._combo.currentText().upper()
         own = None if chosen == self._owner._cat_currency(self._key) else chosen   # the default follows the box
         model.setData(index, own, _CUR_ROLE)
-        self._commit(model, index, editor._edit.text(), self._recall(index))
+        self._commit(model, index, typed, initial)
 
 
 class _PickFilter(QObject):
@@ -978,6 +985,20 @@ def _on_table_selection_changed(tbl: QTableWidget) -> None:
         col0 = tbl.item(row, 0)
         if col0 and col0.data(_ROW_TINT_ROLE):
             _apply_row_tint(tbl, row)
+
+
+def _auto_price_item(text: str) -> QTableWidgetItem:
+    """A Rate / Price cell filled by a match: remembers its text, so a figure typed over it shows."""
+    item = QTableWidgetItem(text)
+    item.setData(_AUTO_PRICE_ROLE, text)
+    return item
+
+
+def _same_price(a: str, b: str) -> bool:
+    try:
+        return abs(float(a) - float(b)) < 1e-9
+    except ValueError:
+        return a.strip() == b.strip()
 
 
 def _highlight_row(tbl: QTableWidget, row: int, matched: bool) -> None:
@@ -1754,6 +1775,20 @@ class AliasManagerDialog(QDialog):
             f"Imported {a_added + d_added} new and {a_updated + d_updated} updated "
             f"rename(s) from:\n{path}"
         )
+
+
+class _TransportTotalDelegate(_JumpOverlayDelegate):
+    """A transport line's Total with the sign of the currency it ends up in (₼ in the AZN CTR and in a Word
+    proposal, $ in the USD CTR). Only the painting: the cell keeps the plain number."""
+
+    def __init__(self, parent, owner):
+        super().__init__(parent)
+        self._owner = owner
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if option.text:
+            option.text = f"{cbar_rates.currency_sign(self._owner._transport_doc(index.row()))} {option.text}"
 
 
 class _ChoiceDelegate(_JumpOverlayDelegate):
@@ -2540,7 +2575,7 @@ class CTRGeneratorWidget(QWidget):
         gl.addLayout(btn_row)
         gl.addWidget(self._rematch_note())
 
-        self._azn_third_party_lbl = QLabel("Total Third Party Activities:  ₼ 0.00")
+        self._azn_third_party_lbl = QLabel("Total:  AZN CTR ₼ 0.00   |   USD CTR $0.00")
         self._azn_third_party_lbl.setStyleSheet(
             f"color: {MUTED}; font-weight: bold; font-size: 12px;")
         gl.addWidget(self._azn_third_party_lbl)
@@ -2949,9 +2984,17 @@ class CTRGeneratorWidget(QWidget):
                     status = "NONRECHARG" if rate == "NONRECHARG" else None
                 if scaffold:
                     status = "RECHARGE"               # scaffold is rechargeable
+                billed = txt(c_rate)
+                if not self._word_proposal_on():             # the USD CTR bills it converted
+                    factor = self._fx_factor("equipment" if label == "Equipment" else "consumables", tbl, c_rate, r)
+                    if factor != 1.0 and status == "RECHARGE":
+                        try:
+                            billed = f"{float(billed) * factor:.6f}"
+                        except ValueError:
+                            pass
                 rows.append({"key": key, "doc": label, "sheet": "", "side": "CTR",
                              "qty": txt(c_qty), "status": status, "section": section,
-                             "description": txt(c_desc), "rate": txt(c_rate),
+                             "description": txt(c_desc), "rate": billed,
                              "days": txt(c_days) if c_days is not None else "",
                              "scaffold": scaffold})
         cols = ["key", "doc", "sheet", "side", "qty", "status", "section",
@@ -3025,11 +3068,14 @@ class CTRGeneratorWidget(QWidget):
         manpower = sum(cell(self._req_manpower_tbl, r, _MP_TOTAL)
                        for r in range(self._req_manpower_tbl.rowCount())
                        if included(self._req_manpower_tbl, r, _MP_STATUS, "manpower"))
-        transport = 0.0
+        transport = usd_transport = 0.0
         for r in range(self._transport_tbl.rowCount()):
             if included(self._transport_tbl, r, None, "transport"):
                 if cell(self._transport_tbl, r, _TR_QTY) > 0:      # a line at 0 or less is hidden in the CTR
-                    transport += cell(self._transport_tbl, r, _TR_TOTAL)
+                    if self._transport_doc(r) == "USD":
+                        usd_transport += cell(self._transport_tbl, r, _TR_TOTAL)
+                    else:
+                        transport += cell(self._transport_tbl, r, _TR_TOTAL)
         equipment = scaffold = 0.0
         for r in range(self._req_equip_tbl.rowCount()):
             if included(self._req_equip_tbl, r, _EQ_STATUS, "equipment"):
@@ -3045,7 +3091,7 @@ class CTRGeneratorWidget(QWidget):
         markup = spin.value() / 100.0 if spin is not None and self._stats_panel.markup_on() else 0.0
         consumables = cons_raw * (1.0 + markup)
         with_scaffold = self._stats_panel.include_scaffold()
-        usd_total = equipment + consumables + (scaffold if with_scaffold else 0.0)
+        usd_total = equipment + consumables + (scaffold if with_scaffold else 0.0) + usd_transport
         hotbed = 0.0                                      # the Word proposal's Hotbed line (rate × days, in manats)
         hb = self._hotbed_values() if self._word_proposal_on() else None
         if hb and hb["rate"] and hb["days"]:          # calculated only when both are given
@@ -3053,7 +3099,7 @@ class CTRGeneratorWidget(QWidget):
             d = self._fx.get(code)
             rate = 1.0 if code == "AZN" else (cbar_rates.parse_typed_rate(d["edit"].text()) if d else None)
             hotbed = hb["rate"] * hb["days"] * (rate if rate and rate > 0 else 0.0)
-        return {"manpower": manpower, "transport": transport, "hotbed": hotbed,
+        return {"manpower": manpower, "transport": transport, "usd_transport": usd_transport, "hotbed": hotbed,
                 "azn_total": manpower + transport + hotbed,
                 "equipment": equipment, "scaffold": scaffold, "scaffold_included": with_scaffold,
                 "consumables": consumables, "markup": markup, "usd_total": usd_total, "left_out": left}
@@ -3114,6 +3160,7 @@ class CTRGeneratorWidget(QWidget):
                  ("Equipment" + ("" if t["scaffold_included"] else " (scaffold not included)"), "USD",
                   t["equipment"] + (t["scaffold"] if t["scaffold_included"] else 0.0)),
                  ("Consumables" + (f" (with {t['markup'] * 100:g}% markup)" if t["markup"] else ""), "USD", t["consumables"]),
+                 *([("Transport (Third Party Activities)", "USD", t["usd_transport"])] if t["usd_transport"] else []),
                  ("USD CTR total", "USD", t["usd_total"])]
         return pd.DataFrame(rows, columns=["Category", "Currency", "Amount"])
 
@@ -3168,6 +3215,7 @@ class CTRGeneratorWidget(QWidget):
             + row("USD — Equipment", t["equipment"] + (t["scaffold"] if t["scaffold_included"] else 0.0), sign_usd,
                   usd_note + scaffold_txt + note("equipment"))
             + row("USD — Consumables", t["consumables"], sign_usd, usd_note + markup_txt + note("consumables"))
+            + (row("USD — Transport (Third Party Activities)", t["usd_transport"], sign_usd) if t["usd_transport"] else "")
             + row("USD CTR total", t["usd_total"], sign_usd, bold=True)
             + "</table></div>")
         self._price_totals_lbl.setText(html)
@@ -3934,6 +3982,7 @@ class CTRGeneratorWidget(QWidget):
                             (self._transport_tbl, (_TR_QTY, _TR_DUR, _TR_MARKUP))):
             for _c in _cols:                           # number cells that take a formula
                 _tbl.setItemDelegateForColumn(_c, _DaysQtyDelegate(_tbl, self))
+        self._transport_tbl.setItemDelegateForColumn(_TR_TOTAL, _TransportTotalDelegate(self._transport_tbl, self))
         for _key, _tbl, _col in self._money_columns():
             _tbl.setItemDelegateForColumn(_col, _MoneyDelegate(_tbl, self, _key))
             _tbl.cellChanged.connect(lambda r, c, cc=_col: c == cc and self._update_group_titles_soon())
@@ -4401,7 +4450,6 @@ class CTRGeneratorWidget(QWidget):
             edit.textEdited.connect(lambda _t, c=code: self._on_fx_typed(c))   # any rate may be typed
             edit.textChanged.connect(lambda _t: self._recalc_all_totals())
             btn.clicked.connect(lambda _=False, c=code: self._reload_cbar([c]))
-        self._fx_group.setVisible(self._word_proposal_on())
         self._refresh_currency_combos()
         if hasattr(self, "_req_manpower_tbl"):
             self._recalc_all_totals()
@@ -4422,6 +4470,21 @@ class CTRGeneratorWidget(QWidget):
             want = prev if prev in choices else (std.get(key, "AZN") if std.get(key, "AZN") in choices else "AZN")
             combo.setCurrentText(want)
             combo.blockSignals(False)
+
+    def _switch_currencies(self, word_proposal: bool) -> None:
+        """The "Default currency" boxes are kept per mode: a Word proposal priced in another currency must not
+        change what a CTR's pricebook prices are read as, and back."""
+        was = getattr(self, "_cur_mode", False)
+        if word_proposal == was:
+            return
+        kept = self.__dict__.setdefault("_cur_by_mode", {})
+        kept[was] = {k: c.currentText() for k, c in self._cat_combos.items()}
+        std = word_proposal_defaults()["category_currencies"]
+        for key, combo in self._cat_combos.items():
+            combo.blockSignals(True)
+            combo.setCurrentText(kept.get(word_proposal, {}).get(key, std[key]))
+            combo.blockSignals(False)
+        self._cur_mode = word_proposal
 
     def _switch_markup(self, word_proposal: bool) -> None:
         """A Word proposal usually carries a 10 % mark-up, the CTRs 6.5 %: ticking Word proposal puts the
@@ -4561,10 +4624,24 @@ class CTRGeneratorWidget(QWidget):
                 ("consumables", self._req_cons_tbl, _CS_PRICE), ("transport", self._transport_tbl, _TR_RATE))
 
     def _cat_currency(self, key: str) -> str:
-        """A category's default currency: the box in Word proposal mode, else the one its CTR is in."""
-        if self._word_proposal_on():
-            return self._cat_combos[key].currentText() or word_proposal_defaults()["category_currencies"][key]
-        return word_proposal_defaults()["category_currencies"][key]
+        """A category's default currency: its "Default currency" box."""
+        return self._cat_combos[key].currentText() or word_proposal_defaults()["category_currencies"][key]
+
+    def _doc_currency(self, key: str, code: str) -> str:
+        """The currency the amounts of a line priced in `code` end up in: manats in a Word proposal; else its CTR's
+        (manpower AZN, equipment and consumables USD). Transport picks its CTR by its currency: AZN goes to
+        the AZN CTR, anything else to the USD CTR."""
+        if self._word_proposal_on() or key == "manpower" or (key == "transport" and code == "AZN"):
+            return "AZN"
+        return "USD"
+
+    def _rate_of(self, code: str) -> float | None:
+        """Manats per 1 `code` (AZN is 1); None while there is no usable rate."""
+        if code == "AZN":
+            return 1.0
+        d = self._fx.get(code)
+        rate = cbar_rates.parse_typed_rate(d["edit"].text()) if d else None
+        return rate if rate and rate > 0 else None
 
     def _cell_currency(self, key: str, tbl, col: int, row: int) -> str:
         """The currency of a row's Rate / Price cell: its own choice, else its category's."""
@@ -4573,33 +4650,33 @@ class CTRGeneratorWidget(QWidget):
         return str(own or self._cat_currency(key)).upper()
 
     def _fx_factor(self, key: str, tbl, col: int, row: int) -> float:
-        """What a row's amounts are multiplied by to show manats: 1 outside Word proposal mode (the tables
-        keep their CTR's own currency) and for AZN; the currency's CBAR rate otherwise (0 while it
-        has none — the total then shows 0.00 with a tooltip)."""
-        if not self._word_proposal_on():
-            return 1.0
+        """What a row's amounts are multiplied by to show them in their document's currency, through manats with
+        the CBAR rates: 1 when the price is already in it, 0 while a rate is missing (the total then shows
+        0.00 with a tooltip)."""
         code = self._cell_currency(key, tbl, col, row)
-        if code == "AZN":
+        doc = self._doc_currency(key, code)
+        if code == doc:
             return 1.0
-        d = self._fx.get(code)
-        rate = cbar_rates.parse_typed_rate(d["edit"].text()) if d else None
-        return rate if rate and rate > 0 else 0.0
+        have, want = self._rate_of(code), self._rate_of(doc)
+        return have / want if have and want else 0.0
 
     def _total_item(self, total: float, key: str, tbl, col: int, row: int):
-        """A read-only Total cell; in Word proposal mode it is in manats, and says so when a currency has no rate."""
+        """A read-only Total cell, in the document's currency; the tooltip says which, and when a rate is missing."""
         item = _ro_item(f"{total:.2f}")
         recipe = {"manpower": "Num Employees × Quantity (hours) × Rate",
                   "equipment": "Quantity × Rate/Day × Days",
                   "consumables": "Quantity × Unit Price",
                   "transport": "Quantity × Rate × Duration × (1 + Mark Up)"}[key]
-        if self._word_proposal_on():
-            code = self._cell_currency(key, tbl, col, row)
-            item.setToolTip(f"Total in manats = {recipe}"
-                            + ("" if code == "AZN" else f", converted from {code} with its CBAR rate") + ".")
-            if code != "AZN" and not self._fx_factor(key, tbl, col, row):
-                item.setToolTip(f"No CBAR rate for {code} yet — enter or reload it under CBAR rates.")
-        else:
-            item.setToolTip(f"Total = {recipe}.")
+        code = self._cell_currency(key, tbl, col, row)
+        doc = self._doc_currency(key, code)
+        where = ""
+        if key == "transport" and not self._word_proposal_on():
+            where = f" This line goes to the {doc} CTR."
+        item.setToolTip(f"Total in {'manats' if self._word_proposal_on() else doc} = {recipe}"
+                        + ("" if code == doc else f", converted from {code} with the CBAR rates") + "." + where)
+        if code != doc and not self._fx_factor(key, tbl, col, row):
+            item.setToolTip(f"No CBAR rate for {code if not self._rate_of(code) else doc} yet — enter or reload it "
+                            "under CBAR rates.")
         return item
 
     def _recalc_all_totals(self) -> None:
@@ -4624,17 +4701,26 @@ class CTRGeneratorWidget(QWidget):
 
     def _update_group_titles(self) -> None:
         """"Equipment — USD, GBP": the category's currency first, then any other currency a row in
-        its table uses (outside Word proposal mode just the CTR's own)."""
+        its table uses."""
         for key, tbl, col in self._money_columns():
             main = self._cat_currency(key)
-            others = set()
-            if self._word_proposal_on():
-                others = {self._cell_currency(key, tbl, col, r) for r in range(tbl.rowCount())} - {main}
+            others = {self._cell_currency(key, tbl, col, r) for r in range(tbl.rowCount())} - {main}
             self._groups[key].setTitle(f"{self._GROUP_BASE[key]} — " + ", ".join([main, *sorted(others)]))
 
     def _currencies_in_use(self) -> set[str]:
         """Every currency a price may be in: the category defaults, the Hotbed's and any row's own
-        (AZN excluded: it needs no rate)."""
+        (AZN excluded: it needs no rate). In CTR mode only what has to be converted counts: a line
+        priced in its CTR's own currency needs no rate."""
+        if not self._word_proposal_on():
+            used = set()
+            for key, tbl, col in self._money_columns():
+                for r in range(tbl.rowCount()):
+                    code = self._cell_currency(key, tbl, col, r)
+                    doc = self._doc_currency(key, code)
+                    if code != doc:
+                        used |= {code, doc}
+            used.discard("AZN")
+            return used
         used = {self._cat_currency(k) for k in self._cat_combos}
         _hb = self._hotbed_values()
         if _hb and _hb["rate"]:
@@ -4771,8 +4857,7 @@ class CTRGeneratorWidget(QWidget):
         self._word_proposal_type_combo.setVisible(on)
         for w in self._hotbed_widgets:
             w.setVisible(on)
-        self._fx_group.setVisible(on)
-        self._cat_widget.setVisible(on)
+        self._switch_currencies(on)
         self._switch_markup(on)
         for tbl, key in ((self._req_manpower_tbl, "manpower"), (self._req_equip_tbl, "equipment"),
                          (self._req_cons_tbl, "consumables"), (self._transport_tbl, "transport")):
@@ -5468,6 +5553,9 @@ class CTRGeneratorWidget(QWidget):
                     done["cells"] += 1
             tbl.blockSignals(was)
             tbl.removeRow(tmp)
+            if status_col is not None:
+                price_col = {"manpower": _MP_RATE, "equipment": _EQ_RATE, "consumables": _CS_PRICE}[cat]
+                self._accept_typed_price(tbl, r, price_col, status_col)
             status = tbl.item(r, status_col) if status_col is not None else None
             if status is not None:
                 _highlight_row(tbl, r, status.text().startswith("✓"))
@@ -6060,6 +6148,8 @@ class CTRGeneratorWidget(QWidget):
                 self._drop_stale_encoding(row)
             self._rematch_manpower_row(row)
         elif col in (_MP_NUMEMP, _MP_QTY, _MP_RATE):
+            if col == _MP_RATE:
+                self._accept_typed_price(self._req_manpower_tbl, row, _MP_RATE, _MP_STATUS)
             if col == _MP_QTY:
                 # A direct manual edit means this Quantity is no longer
                 # derived from the request's working-day count — clear the
@@ -6203,7 +6293,7 @@ class CTRGeneratorWidget(QWidget):
         if match:
             mdesc, rate, stock_code = match
             tbl.setItem(row, _MP_MDESC, _ro_item(f"{mdesc} ({stock_code})"))
-            tbl.setItem(row, _MP_RATE, QTableWidgetItem(f"{rate:.2f}"))
+            tbl.setItem(row, _MP_RATE, _auto_price_item(f"{rate:.2f}"))
             tbl.setItem(row, _MP_STATUS, _ro_item("✓ Matched"))
         else:
             tbl.setItem(row, _MP_MDESC, _ro_item(""))
@@ -6258,6 +6348,7 @@ class CTRGeneratorWidget(QWidget):
         # edit and clear the working_days stash above).
         _highlight_row(tbl, row, bool(match))
         tbl.blockSignals(False)
+        self._accept_typed_price(tbl, row, _MP_RATE, _MP_STATUS)
         self._recalc_manpower_row(row)
 
         # Learn the rename if Match By differs from the requested description
@@ -6336,6 +6427,8 @@ class CTRGeneratorWidget(QWidget):
         if col == _EQ_MATCH:
             self._rematch_equip_row(row)
         elif col in (_EQ_QTY, _EQ_RATE, _EQ_DAYS):
+            if col == _EQ_RATE:
+                self._accept_typed_price(self._req_equip_tbl, row, _EQ_RATE, _EQ_STATUS)
             self._recalc_equip_row(row)
         if col in (_EQ_MATCH, _EQ_QTY, _EQ_RATE, _EQ_DAYS):
             self._recalc_usd_totals()
@@ -6473,7 +6566,7 @@ class CTRGeneratorWidget(QWidget):
         if matched_name is not None:
             tbl.setItem(row, _EQ_MDESC, _ro_item(matched_name))
             rate_text = "NONRECHARG" if db_non_recharge else f"{matched_rate:.2f}"
-            tbl.setItem(row, _EQ_RATE, QTableWidgetItem(rate_text))
+            tbl.setItem(row, _EQ_RATE, _auto_price_item(rate_text))
             status = "✓ Matched"
             if mismatch:
                 status += "  ⚠ Rechargability mismatch vs. request sheet — using Equipment Names DB"
@@ -6485,6 +6578,7 @@ class CTRGeneratorWidget(QWidget):
         tbl.blockSignals(False)
         self._recalc_equip_row(row)
         _highlight_row(tbl, row, matched_name is not None)
+        self._accept_typed_price(tbl, row, _EQ_RATE, _EQ_STATUS)
 
         if learn_alias and matched_name is not None and key and key.lower() != identity:
             set_alias(self._aliases, "equipment", _stock_rename_key(desc, code), key)
@@ -6557,6 +6651,8 @@ class CTRGeneratorWidget(QWidget):
         if col == _CS_MATCH:
             self._rematch_cons_row(row)
         elif col in (_CS_QTY, _CS_PRICE):
+            if col == _CS_PRICE:
+                self._accept_typed_price(self._req_cons_tbl, row, _CS_PRICE, _CS_STATUS)
             self._recalc_cons_row(row)
         if col in (_CS_MATCH, _CS_QTY, _CS_PRICE):
             self._recalc_usd_totals()
@@ -6658,7 +6754,7 @@ class CTRGeneratorWidget(QWidget):
             desc_item.setData(_SAGE_COST_ROLE, price)
             tbl.setItem(row, _CS_MDESC, _ro_item(mdesc))
             price_text = "NONRECHARG" if db_non_recharge else f"{price:.2f}"
-            tbl.setItem(row, _CS_PRICE, QTableWidgetItem(price_text))
+            tbl.setItem(row, _CS_PRICE, _auto_price_item(price_text))
             status = "✓ Matched"
             if mismatch:
                 status += "  ⚠ Rechargability mismatch vs. request sheet — using SAGE"
@@ -6671,6 +6767,7 @@ class CTRGeneratorWidget(QWidget):
         tbl.blockSignals(False)
         self._recalc_cons_row(row)
         _highlight_row(tbl, row, bool(match))
+        self._accept_typed_price(tbl, row, _CS_PRICE, _CS_STATUS)
 
         if learn_alias and match and key and key.lower() != identity:
             set_alias(self._aliases, "consumable", _stock_rename_key(desc, code), key)
@@ -6699,23 +6796,33 @@ class CTRGeneratorWidget(QWidget):
             else:
                 other_total += total
 
-        third_party_total = 0.0
-        for r in range(self._transport_tbl.rowCount()):
-            total_item = self._transport_tbl.item(r, _TR_TOTAL)
-            try:
-                third_party_total += float(total_item.text()) if total_item else 0.0
-            except ValueError:
-                pass
+        third_party_total = self._transport_sum("AZN")
 
         other_label = activities_label(self._project_type_edit.text())
         self._azn_onshore_lbl.setText(f"Project Support:  ₼ {support_total:,.2f}")  # Word proposal mode: all rows are in manats
         self._azn_offshore_lbl.setText(f"Total {other_label}:  ₼ {other_total:,.2f}")
-        self._azn_third_party_lbl.setText(
-            f"Total Third Party Activities:  ₼ {third_party_total:,.2f}")
+        self._azn_third_party_lbl.setText(                # the line under the Transport table: one total per CTR
+            f"Total:  ₼ {third_party_total:,.2f}" if self._word_proposal_on() else
+            f"Total:  AZN CTR ₼ {third_party_total:,.2f}   |   USD CTR ${self._transport_sum('USD'):,.2f}")
         self._azn_total_lbl.setText(
             f"AZN CTR Total:  ₼ {support_total + other_total + third_party_total:,.2f}"
             + ("   (Hotbed not included — see the price totals)"
                if self._word_proposal_on() and self._hotbed_complete() else ""))
+
+    def _transport_doc(self, row: int) -> str:
+        return self._doc_currency("transport", self._cell_currency("transport", self._transport_tbl, _TR_RATE, row))
+
+    def _transport_sum(self, doc: str) -> float:
+        total = 0.0
+        for r in range(self._transport_tbl.rowCount()):
+            item = self._transport_tbl.item(r, _TR_TOTAL)
+            if item is None or self._transport_doc(r) != doc:
+                continue
+            try:
+                total += float(item.text())
+            except ValueError:
+                pass
+        return total
 
     def _recalc_usd_totals(self):
         timer = getattr(self, "_stats_timer", None)
@@ -6745,14 +6852,16 @@ class CTRGeneratorWidget(QWidget):
 
         markup_pct       = self._markup_spin.value()
         cons_with_markup = cons_raw * (1 + markup_pct / 100.0)
-        ctr_total        = equip_total + cons_with_markup
+        usd_transport    = 0.0 if self._word_proposal_on() else self._transport_sum("USD")
+        ctr_total        = equip_total + cons_with_markup + usd_transport
 
         sign = "₼" if self._word_proposal_on() else "$"        # Word proposal mode: the rows' totals are in manats
         self._usd_equip_lbl.setText(f"Equipment:  {sign}{equip_total:,.2f}")
         self._usd_cons_lbl.setText(
             f"Consumables (incl. {markup_pct:.2f}% markup):  {sign}{cons_with_markup:,.2f}")
         self._usd_total_lbl.setText(("Equipment + Consumables Total:  " if self._word_proposal_on()
-                                     else "USD CTR Total:  ") + f"{sign}{ctr_total:,.2f}")
+                                     else "USD CTR Total:  ") + f"{sign}{ctr_total:,.2f}"
+                                    + (f"   (with Third Party Activities ${usd_transport:,.2f})" if usd_transport else ""))
 
     # ── Search filter ─────────────────────────────────────────────────────────
 
@@ -6878,6 +6987,84 @@ class CTRGeneratorWidget(QWidget):
                 ctr[field] = alt[field] = "=" + expr
         return ctr, alt
 
+    def _accept_typed_price(self, tbl, row: int, price_col: int, status_col: int) -> None:
+        """A rate / price typed on a "✗ No match" row makes it "✓ Manual", so the row goes into the
+        document. (A match that fails leaves the price blank, so a price there was typed.)"""
+        status, price = tbl.item(row, status_col), tbl.item(row, price_col)
+        if status is None or price is None or not status.text().startswith("✗"):
+            return
+        if self._num_missing(price.text(), True):
+            return
+        was = tbl.blockSignals(True)
+        tbl.setItem(row, status_col, _ro_item("✓ Manual"))
+        _highlight_row(tbl, row, True)
+        tbl.blockSignals(was)
+
+    def _manual_value(self, tbl, row: int, desc_col: int, price_col: int, status_col: int | None) -> str:
+        """What on a row was entered by hand: "row added by hand", "rate entered manually" or "".
+        `status_col` is None for Transport, whose rates come from the request file."""
+        desc, price = tbl.item(row, desc_col), tbl.item(row, price_col)
+        if desc is None or desc.data(_SRC_ROLE) is None:
+            return "row added by hand"
+        text = price.text() if price else ""
+        if status_col is None:
+            filled = price.data(_LOADED_ROLE) if price else None
+        else:
+            status = tbl.item(row, status_col)
+            if status is not None and status.text().startswith("✓ Manual"):
+                return "rate entered manually"
+            filled = price.data(_AUTO_PRICE_ROLE) if price else None
+        if filled is None or _same_price(text, str(filled)):
+            return ""
+        return "rate entered manually"
+
+    @staticmethod
+    def _manual_entries(rows: dict, word_proposal_on: bool) -> list[dict]:
+        """The hand-entered values among the rows of _collect_rows, each with the document, section
+        and line (position within that section) where it ends up."""
+        if word_proposal_on:
+            name = "Word proposal"
+            sections = (
+                (name, "Labour", rows["support_rows"] + rows["other_rows"], "description"),
+                # the proposal leaves non-rechargeable lines out, so they take no line number
+                (name, "Equipment", [r for r in rows["equip_rows"] if not isinstance(r["rate_per_day"], str)], "description"),
+                (name, "Consumables", [r for r in rows["consump_rows"] if not isinstance(r["local_expect_cost"], str)],
+                 "long_description"),
+                (name, "Transport", rows["third_party_rows"], "description"),
+            )
+        else:
+            sections = (
+                ("AZN CTR", "Manpower (support)", rows["support_rows"], "description"),
+                ("AZN CTR", "Manpower (other)", rows["other_rows"], "description"),
+                ("AZN CTR", "Third Party Activities", rows["third_party_rows"], "description"),
+                ("USD CTR", "Third Party Activities", rows.get("usd_third_party_rows", []), "description"),
+                ("USD CTR", "Equipment", rows["equip_rows"], "description"),
+                ("USD CTR", "Consumables", rows["consump_rows"], "long_description"),
+            )
+        out = []
+        for doc, section, lines, desc_key in sections:
+            if section in ("Transport", "Third Party Activities"):     # a quantity of 0 or less is hidden
+                lines = [r for r in lines if (r.get("quantity") or 0) > 0]
+            out += [{"doc": doc, "section": section, "line": n, "what": r["manual"], "desc": str(r.get(desc_key) or "")}
+                    for n, r in enumerate(lines, 1) if r.get("manual")]
+        return out
+
+    def _convert_price(self, row: dict, field: str, key: str) -> None:
+        """A price in another currency than its CTR's becomes a formula through manats with the CBAR rates
+        (=100*1.7 into manats, =100*2/1.7 from EUR into USD), so the sheet shows where the figure came from."""
+        code, price = row.get("currency"), row.get(field)
+        if not code or isinstance(price, str) or price is None:            # NONRECHARG, or nothing to convert
+            return
+        doc = self._doc_currency(key, code)
+        have, want = self._rate_of(code), self._rate_of(doc)
+        if code == doc or not have or not want:                            # Generate refuses a missing rate
+            return
+        typed = (row.get("formulas") or {}).get(field)
+        expr = f"({typed[1:]})" if typed else f"{price!r}".removesuffix(".0")
+        formula = "=" + expr + ("" if code == "AZN" else f"*{have:.10g}") + ("" if doc == "AZN" else f"/{want:.10g}")
+        row["formulas"] = {**(row.get("formulas") or {}), field: formula}
+        row[field] = price * have / want
+
     def _collect_rows(self, word_proposal_on: bool, bad_rows: set) -> dict:
         """The rows that go into a generated document, read from the four tables: only rows with a
         "✓" status and without a missing value (`bad_rows`). Shared by Generate and the Word proposal overview."""
@@ -6928,7 +7115,8 @@ class CTRGeneratorWidget(QWidget):
                 "nationality":   _txt(_MP_NAT),
                 "hours_per_shift": float(_hours) if _hours else None,
                 "encoding":      _txt(_MP_ENC),
-                "currency":      self._cell_currency("manpower", self._req_manpower_tbl, _MP_RATE, r) if word_proposal_on else None,
+                "currency":      self._cell_currency("manpower", self._req_manpower_tbl, _MP_RATE, r),
+                "manual":        self._manual_value(self._req_manpower_tbl, r, _MP_DESC, _MP_RATE, _MP_STATUS),
             }
             f_ctr, f_days = self._row_formulas(
                 self._req_manpower_tbl, r,
@@ -6975,7 +7163,8 @@ class CTRGeneratorWidget(QWidget):
                 "days":         days,
                 "stock_code":   _etxt(_EQ_CODE),
                 "sage_cost":    sage_cost,
-                "currency":     self._cell_currency("equipment", self._req_equip_tbl, _EQ_RATE, r) if word_proposal_on else None,
+                "currency":     self._cell_currency("equipment", self._req_equip_tbl, _EQ_RATE, r),
+                "manual":       self._manual_value(self._req_equip_tbl, r, _EQ_DESC, _EQ_RATE, _EQ_STATUS),
             })
             f_ctr, _alt = self._row_formulas(self._req_equip_tbl, r, {
                 _EQ_QTY: ("quantity", "plain"), _EQ_RATE: ("rate_per_day", "plain"), _EQ_DAYS: ("days", "plain")})
@@ -7013,7 +7202,8 @@ class CTRGeneratorWidget(QWidget):
                 "product":           _ctxt(_CS_CODE),
                 "quantity":          qty,
                 "sage_cost":         sage_cost,
-                "currency":          self._cell_currency("consumables", self._req_cons_tbl, _CS_PRICE, r) if word_proposal_on else None,
+                "currency":          self._cell_currency("consumables", self._req_cons_tbl, _CS_PRICE, r),
+                "manual":            self._manual_value(self._req_cons_tbl, r, _CS_DESC, _CS_PRICE, _CS_STATUS),
             })
             f_ctr, _alt = self._row_formulas(self._req_cons_tbl, r, {
                 _CS_QTY: ("quantity", "plain"), _CS_PRICE: ("local_expect_cost", "plain")})
@@ -7025,11 +7215,26 @@ class CTRGeneratorWidget(QWidget):
         # included — except one with a quantity, duration, unit or rate still
         # missing (checked above), which is left out like any other.
         third_party_rows = [
-            self._transport_row_values(r) for r in range(self._transport_tbl.rowCount())
+            {**self._transport_row_values(r),
+             "manual": self._manual_value(self._transport_tbl, r, _TR_DESC, _TR_RATE, None)}
+            for r in range(self._transport_tbl.rowCount())
             if (id(self._transport_tbl), r) not in bad_rows
         ]
+        usd_third_party_rows = []
+        if not word_proposal_on:        # each CTR in its own currency; transport goes to the CTR of its currency
+            for r in support_rows + other_rows:
+                self._convert_price(r, "rate_azn", "manpower")
+            for r in equip_rows:
+                self._convert_price(r, "rate_per_day", "equipment")
+            for r in consump_rows:
+                self._convert_price(r, "local_expect_cost", "consumables")
+            usd_third_party_rows = [r for r in third_party_rows if r["currency"] != "AZN"]
+            third_party_rows = [r for r in third_party_rows if r["currency"] == "AZN"]
+            for r in usd_third_party_rows:
+                self._convert_price(r, "rate_azn", "transport")
         return {"support_rows": support_rows, "other_rows": other_rows, "equip_rows": equip_rows,
                 "consump_rows": consump_rows, "third_party_rows": third_party_rows,
+                "usd_third_party_rows": usd_third_party_rows,
                 "mp_skipped": mp_skipped, "eq_skipped": eq_skipped, "cs_skipped": cs_skipped,
                 "incomplete_skipped": incomplete_skipped, "no_shift": no_shift}
 
@@ -7060,12 +7265,6 @@ class CTRGeneratorWidget(QWidget):
                               f"not found: {word_proposal_tpl}")
             if not self._prp_edit.text().strip():
                 errors.append("PRP No is required for a Word proposal.")
-            _in_use = self._currencies_in_use()
-            for _code, (_rate, _day) in self._fx_rates().items():
-                if _code in _in_use and (_rate is None or _rate <= 0):
-                    errors.append(f"{_code}→AZN rate must be a positive number (e.g. 1.70) — prices are in {_code}.")
-            for _code in sorted(_in_use - set(self._fx)):
-                errors.append(f"{_code} is used but turned off in Settings → CBAR currencies.")
         else:
             if not azn_tpl:
                 errors.append("AZN Template not selected.")
@@ -7076,6 +7275,14 @@ class CTRGeneratorWidget(QWidget):
                 errors.append("USD Template not selected.")
             elif not Path(usd_tpl).is_file():
                 errors.append(f"USD Template not found: {usd_tpl}")
+
+        _in_use = self._currencies_in_use()
+        for _code, (_rate, _day) in self._fx_rates().items():
+            if _code in _in_use and (_rate is None or _rate <= 0):
+                errors.append(f"{_code}→AZN rate must be a positive number (e.g. 1.70) — prices are in {_code} "
+                              "or are converted with it.")
+        for _code in sorted(_in_use - set(self._fx)):
+            errors.append(f"{_code} is used but turned off in Settings → CBAR currencies.")
 
         if not output_dir:
             errors.append("Output folder not selected.")
@@ -7187,7 +7394,7 @@ class CTRGeneratorWidget(QWidget):
         zero_general, zero_transport = self._nonpositive_quantities(bad_rows)
         if zero_transport:
             warnings.append(
-                "Transport line(s) with a quantity of 0 or less are HIDDEN in the AZN CTR (their total "
+                "Transport line(s) with a quantity of 0 or less are HIDDEN in the CTR (their total "
                 "counts as 0, and if every line is like that the section is left out): "
                 + "; ".join(zero_transport))
         if zero_general:
@@ -7228,6 +7435,14 @@ class CTRGeneratorWidget(QWidget):
                 self._jump_empty_qty()
                 return
 
+        rows = self._collect_rows(word_proposal_on, bad_rows)
+        manual = self._manual_entries(rows, word_proposal_on)
+        if manual:
+            shown_m = [f"• {m['doc']}, {m['section']}, line {m['line']}: {m['what']} ({m['desc']})" for m in manual[:15]]
+            if len(manual) > 15:
+                shown_m.append(f"… and {len(manual) - 15} more (all are in the log)")
+            warnings.append(f"{len(manual)} manually entered value(s) will be used — check them:\n" + "\n".join(shown_m))
+
         if warnings:
             reply = QMessageBox.warning(
                 self, "Proceed with warnings?",
@@ -7239,10 +7454,10 @@ class CTRGeneratorWidget(QWidget):
 
         log.info("Generate clicked: job_ref=%s output_dir=%s", job_ref, output_dir)
 
-        rows = self._collect_rows(word_proposal_on, bad_rows)
         support_rows, other_rows = rows["support_rows"], rows["other_rows"]
         equip_rows, consump_rows = rows["equip_rows"], rows["consump_rows"]
         third_party_rows = rows["third_party_rows"]
+        usd_third_party_rows = rows["usd_third_party_rows"]
         mp_skipped, eq_skipped, cs_skipped = rows["mp_skipped"], rows["eq_skipped"], rows["cs_skipped"]
         incomplete_skipped = rows["incomplete_skipped"]
 
@@ -7260,6 +7475,9 @@ class CTRGeneratorWidget(QWidget):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
             if answer != QMessageBox.StandardButton.Yes:
                 return
+
+        for m in manual:      # position only: no description, code, client or amount in the log
+            log.warning("Generate: manual value used: %s, %s, line %d: %s", m["doc"], m["section"], m["line"], m["what"])
 
         total_skipped = mp_skipped + eq_skipped + cs_skipped
         if total_skipped:
@@ -7293,6 +7511,7 @@ class CTRGeneratorWidget(QWidget):
             equip_rows    = equip_rows,
             consump_rows  = consump_rows,
             third_party_rows = third_party_rows,
+            usd_third_party_rows = usd_third_party_rows,
             azn_tpl       = azn_tpl,
             usd_tpl       = usd_tpl,
             output_dir    = output_dir,
@@ -7318,6 +7537,8 @@ class CTRGeneratorWidget(QWidget):
             ) + (
                 f"\n\n{incomplete_skipped} row(s) with a missing value were left out "
                 "(see the log for which)." if incomplete_skipped else ""
+            ) + (
+                f"\n\n{len(manual)} manually entered value(s) were used (see the log for where)." if manual else ""
             )
             if worker.stopped:
                 QMessageBox.information(

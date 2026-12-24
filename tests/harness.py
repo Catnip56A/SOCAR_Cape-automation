@@ -154,6 +154,7 @@ _GEN: "W.CTRGeneratorWidget | None" = None
 def load_request(w) -> None:
     """(Re)load the test CTR Request into `w` — clears the tables first."""
     w._word_proposal_check.setChecked(False)         # a test that ticked "Word proposal" must not leak into the next
+    w.__dict__.pop("_cur_by_mode", None)             # nor its currency choices for that mode
     w._hotbed_days_edit.setText("")
     w._hotbed_rate_edit.setText(f"{float(W.word_proposal_defaults()['hotbed_rate']):g}")
     w._hotbed_incl_chk.setChecked(True)
@@ -214,7 +215,7 @@ def generate(w, name: str, resolve: bool = True) -> tuple[Path, list[tuple]]:
     out = SANDBOX / "out" / name
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    w._azn_tpl_edit.setText(str(INPUTS / "AZN_TEMPLATE.xlsx"))
+    w._azn_tpl_edit.setText(str(INPUTS / "AZN_TEMPLATE_LEGACY.xlsx"))
     w._usd_tpl_edit.setText(str(INPUTS / "USD_TEMPLATE.xlsx"))
     w._out_dir_edit.setText(str(out))
     w._job_ref_edit.setText("999")

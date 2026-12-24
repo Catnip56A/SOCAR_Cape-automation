@@ -207,7 +207,7 @@ def test_generate_is_held_back_while_a_disparity_is_unresolved():
     w = H.generator()
     open_codes = set(w._stats_panel.disparity_table()["Stock Code"])
     assert open_codes
-    w._azn_tpl_edit.setText(str(H.INPUTS / "AZN_TEMPLATE.xlsx"))
+    w._azn_tpl_edit.setText(str(H.INPUTS / "AZN_TEMPLATE_LEGACY.xlsx"))
     w._usd_tpl_edit.setText(str(H.INPUTS / "USD_TEMPLATE.xlsx"))
     w._out_dir_edit.setText(str(H.SANDBOX / "out" / "blocked"))
     w._job_ref_edit.setText("999")
