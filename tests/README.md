@@ -74,6 +74,9 @@ folder (`tests/harness.py`; the path is printed). Use the same harness for any n
 | `test_attention.py` | red / orange highlights keep their colours when selected, in the results tables and the Statistics list (real pixels), including a colour kind added later |
 | `test_local_cost.py` | Days and Local cost (unit, or the total by days × cost × qty) at the end of Matched / Only in MR / Only in CTR, blank-with-reason cells, the box shown only on those tabs, kept sort and hidden columns, Excel sheets |
 | `test_settings.py` | reset / restore / backups kept / unwritable folder |
+| `test_match_modes.py` | Compare's match modes (Stock Code only, Description only, Stock Code then Description), the choice remembered, description keys of letters and digits only |
+| `test_no_code_items.py` | Items without a Stock Code are kept when they have a Description and a Quantity, compared by Description and left out of the cost statistics |
+| `test_proposal.py` | A Word proposal in place of a CTR: the items table is read, Compare matches it to an MR by Description, the Rate / Rechargeable check stays quiet |
 
 The Generator tests depend on the test CTR Request workbook (its scaffold line, the roles
 and transport lines in it); if that file is edited, update the tests with it.

@@ -11,10 +11,8 @@ CTR Generator, continuation of 1.0.30 (no version bump), before the code reform.
 - README updated for part 4 and the network check.
 
 ## In progress / not fully done
-- README.md, `short_summaries.json` and this handoff are NOT committed.
-- Full suite not completed since part 4 (last full pass, 538, was before it). `test_disparities.py` (template name edited), word proposal overview, "Go to missing value" and waiting-for-files tests not run.
+- Full suite run after part 4 and the template-name fix: 553 passed, 0 failed, 0 skipped.
 - CTR Tracker / comparator reading a CTR with the new Third Party section: untested.
-- `builder_azn.py` error text and USER_GUIDE may still name `AZN_TEMPLATE.xlsx`.
 - .exe not built/verified (also not since the October restructure).
 - Google trial: only step 1 (the check) exists. CTC (MA282): discussion only.
 
@@ -25,7 +23,7 @@ CTR Generator, continuation of 1.0.30 (no version bump), before the code reform.
 - Reform: ARCHITECTURE.md first (does not exist yet), then shared UI helpers (`_group_css`, `_make_table`, `_file_picker_row`, `_highlight_row`, `_ro_item` in ctr_tools/window.py) to common/, then subfolders generator/, tracker/, word_proposal/ inside ctr_tools; config, paths, aliases, desc_renames, presets, stockcode_types, xl_formula, inspector and their JSON stay (Path(__file__), app.spec). window.py/app.py are NOT split. One move per commit, full suite each time.
 
 ## Next
-User commits README + summaries + handoff, then a NEW session for the reform (start with ARCHITECTURE.md).
+Start the reform with ARCHITECTURE.md (document only, no code moves yet).
 
 ## Open questions
 - Manager/IT: Google account for work data? HTTPS to the five hosts open? Who keeps the key? Which Outlook, Task Scheduler for normal users? Entry columns, "no tasks that day"?

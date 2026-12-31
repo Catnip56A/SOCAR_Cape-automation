@@ -298,7 +298,7 @@ def _validate_template_layout(ws, template_path) -> None:
         msg = (
             f"AZN template layout doesn't match template_config.json "
             f"({'; '.join(problems)}). Is {Path(template_path).name} an "
-            f"outdated template? Replace it with the current AZN_TEMPLATE.xlsx."
+            f"outdated template? Replace it with the current AZN template."
         )
         log.error("%s [template: %s]", msg, template_path)
         raise ValueError(msg)
